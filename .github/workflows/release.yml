@@ -38,7 +38,9 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # Same major as local development: package-lock.json is written by its npm (11),
+          # and npm 10 (Node 22) rejects it in `npm ci` (optional @emnapi packages).
+          node-version: 24
           cache: npm
 
       - name: Check the version
