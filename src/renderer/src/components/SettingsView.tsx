@@ -90,7 +90,7 @@ type SectionProps = { s: Settings; update: (p: Partial<Settings>) => void };
 function Row({ title, hint, children, labelFor, id }: { title: string; hint: string; children: ReactNode; labelFor?: string; id?: string }) {
   return (
     <div className="st-row">
-      <div>
+      <div className="st-text">
         {labelFor ? (
           <label htmlFor={labelFor} className="st-t">
             {title}

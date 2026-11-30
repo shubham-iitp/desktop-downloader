@@ -43,15 +43,16 @@ function regDefault(key: string): Promise<string | undefined> {
   });
 }
 
+// Usual install folders first: a stat takes microseconds, while each `reg` query is a process
+// spawn (~150-300 ms). The registry is only asked about browsers installed somewhere unusual.
 async function findWindows(k: Known): Promise<string | undefined> {
-  if (k.appPath) {
-    for (const hive of ['HKCU', 'HKLM']) {
-      const p = await regDefault(`${hive}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${k.appPath}`);
-      if (p && isFile(p)) return p;
-    }
-  }
   const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean) as string[];
-  return roots.map((r) => path.join(r, k.win)).find(isFile);
+  const hit = roots.map((r) => path.join(r, k.win)).find(isFile);
+  if (hit || !k.appPath) return hit;
+  const found = await Promise.all(
+    ['HKCU', 'HKLM'].map((hive) => regDefault(`${hive}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${k.appPath}`))
+  );
+  return found.find((p): p is string => !!p && isFile(p));
 }
 
 function findMac(k: Known): string | undefined {
@@ -71,10 +72,14 @@ function findLinux(k: Known): string | undefined {
 /** Chromium browsers in their usual install locations (tech doc table), then the user's verified ones. */
 export async function detectBrowsers(custom: CustomBrowser[]): Promise<Browser[]> {
   const out: Browser[] = [];
-  for (const k of KNOWN) {
-    const p = process.platform === 'win32' ? await findWindows(k) : process.platform === 'darwin' ? findMac(k) : findLinux(k);
+  // Looked up together; results are kept in KNOWN order so the default (first found) is stable.
+  const found = await Promise.all(
+    KNOWN.map((k) => (process.platform === 'win32' ? findWindows(k) : process.platform === 'darwin' ? findMac(k) : findLinux(k)))
+  );
+  KNOWN.forEach((k, i) => {
+    const p = found[i];
     if (p && !out.some((b) => path.resolve(b.path) === path.resolve(p))) out.push({ id: k.id, name: k.name, path: p, custom: false });
-  }
+  });
   for (const c of custom) if (isFile(c.path)) out.push({ ...c, custom: true });
   return out;
 }
