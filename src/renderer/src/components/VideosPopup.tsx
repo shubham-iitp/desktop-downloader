@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { folderFor } from '@shared/types';
+import { FolderFooter, PopupFrame, SkeletonRow } from './PopupFrame';
 import type { CaptureItem, CaptureUpdate, Settings } from '@shared/types';
 import { Check, Chevron, NoVideo, PlayFilled, WinClose } from '../icons';
 import { useDismiss } from '../hooks';
@@ -47,10 +49,9 @@ const initialRow = (it: CaptureItem): RowState => ({ on: it.type !== 'hls' && it
 export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded }: Props) {
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [openQ, setOpenQ] = useState('');
-  const [folder, setFolder] = useState(settings.dirVideos);
+  const [folder, setFolder] = useState(folderFor(settings, 'videos'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const dialog = useRef<HTMLDivElement>(null);
   const closeQ = useCallback(() => setOpenQ(''), []);
 
   // New rows arrive while scanning; keep the user's choices for the ones already shown.
@@ -61,15 +62,6 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
       return next;
     });
   }, [capture.items]);
-
-  useEffect(() => {
-    dialog.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !openQ) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, openQ]);
 
   const scanning = capture.phase === 'scanning';
   const items = capture.items;
@@ -99,98 +91,50 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
     else onClose(); // everything queued: done with this list
   };
 
-  const pick = async () => {
-    const d = await window.dl.pickFolder(folder);
-    if (d) setFolder(d);
-  };
-
   const pages = capture.progress.total;
   return (
-    <div className="overlay" style={{ padding: 32, boxSizing: 'border-box' }}>
-      <div
-        ref={dialog}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="pop-title"
-        className="dialog"
-        style={{ width: 880, maxWidth: '100%', maxHeight: '100%', padding: 0, gap: 0, overflow: 'hidden', outline: 'none' }}
-      >
-        <div style={{ padding: '20px 22px 14px', display: 'flex', flexDirection: 'column', gap: 12, borderBottom: '1px solid var(--line)' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
-            <div>
-              <h2 id="pop-title" style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-                Videos found
-              </h2>
-              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                From {pages} page{pages === 1 ? '' : 's'} you visited in {capture.browserName}
-              </div>
-            </div>
-            <button aria-label="Close and discard anything not added" title="Close" onClick={onClose} className="x-btn">
-              <WinClose w={1.4} />
-            </button>
-          </div>
-          {scanning && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div role="status" style={{ fontSize: 12, fontWeight: 600, color: 'var(--run)' }}>
-                Scanning {capture.progress.done} of {pages} page{pages === 1 ? '' : 's'}…
-              </div>
-              <div style={{ height: 4, borderRadius: 2, background: 'var(--track)', overflow: 'hidden' }}>
-                <div style={{ height: '100%', borderRadius: 2, background: 'var(--run)', width: `${Math.round((capture.progress.done / Math.max(1, pages)) * 100)}%`, transition: 'width 0.3s' }} />
-              </div>
-            </div>
-          )}
+    <PopupFrame
+      titleId="pop-title"
+      title="Videos found"
+      sub={`From ${pages} page${pages === 1 ? '' : 's'} you visited in ${capture.browserName}`}
+      closeLabel="Close and discard anything not added"
+      onClose={onClose}
+      escapeBlocked={!!openQ}
+      progress={
+        scanning
+          ? { text: `Scanning ${capture.progress.done} of ${pages} page${pages === 1 ? '' : 's'}…`, pct: Math.round((capture.progress.done / Math.max(1, pages)) * 100) }
+          : undefined
+      }
+      footer={
+        <FolderFooter
+          id="pop-dir"
+          label="Save to"
+          folder={folder}
+          setFolder={setFolder}
+          count={count}
+          busy={busy}
+          addLabel={count ? `Add ${count} to queue` : 'Add to queue'}
+          onAdd={() => void add()}
+          error={error}
+        />
+      }
+    >
+      {!scanning && items.length === 0 && (
+        <div style={{ padding: '56px 16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, textAlign: 'center' }}>
+          <span className="muted">
+            <NoVideo />
+          </span>
+          <div style={{ fontSize: 16, fontWeight: 700 }}>No downloadable videos found on this page</div>
+          <button className="btn" onClick={() => onFetchAgain(capture.url)} style={{ marginTop: 6, height: 38, padding: '0 16px', borderRadius: 10, fontWeight: 600 }}>
+            Fetch again
+          </button>
         </div>
-
-        <div className="scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 22px' }}>
-          {!scanning && items.length === 0 && (
-            <div style={{ padding: '56px 16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, textAlign: 'center' }}>
-              <span className="muted">
-                <NoVideo />
-              </span>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>No downloadable videos found on this page</div>
-              <button className="btn" onClick={() => onFetchAgain(capture.url)} style={{ marginTop: 6, height: 38, padding: '0 16px', borderRadius: 10, fontWeight: 600 }}>
-                Fetch again
-              </button>
-            </div>
-          )}
-          {items.map((it) => (
-            <Row key={it.id} it={it} st={st(it.id)} set={(fn) => set(it.id, fn)} openQ={openQ} setOpenQ={setOpenQ} closeQ={closeQ} />
-          ))}
-          {scanning && (
-            <div aria-hidden style={{ display: 'flex', gap: 14, padding: '14px 0', alignItems: 'center', opacity: 0.6 }}>
-              <div style={{ width: 18 }} />
-              <div style={{ width: 128, height: 72, borderRadius: 8, background: 'var(--track)' }} />
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ height: 12, width: '55%', borderRadius: 6, background: 'var(--track)' }} />
-                <div style={{ height: 10, width: '30%', borderRadius: 5, background: 'var(--track)' }} />
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div style={{ padding: '14px 22px', borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--panel2)' }}>
-          {error && <div style={{ fontSize: 12, color: 'var(--err)' }}>{error}</div>}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <label htmlFor="pop-dir" className="label">
-              Save to
-            </label>
-            <input id="pop-dir" className="input" value={folder} onChange={(e) => setFolder(e.target.value)} style={{ flex: 1, minWidth: 200, height: 38, padding: '0 10px', fontSize: 12 }} />
-            <button className="btn" onClick={() => void pick()} style={{ height: 38, padding: '0 12px', fontSize: 13 }}>
-              Change…
-            </button>
-            <button
-              className="btn-primary"
-              onClick={() => void add()}
-              disabled={!count || busy}
-              style={{ height: 38, padding: '0 18px', ...(count && !busy ? {} : { background: 'var(--line)', color: 'var(--muted)', cursor: 'not-allowed' }) }}
-            >
-              {count ? `Add ${count} to queue` : 'Add to queue'}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+      )}
+      {items.map((it) => (
+        <Row key={it.id} it={it} st={st(it.id)} set={(fn) => set(it.id, fn)} openQ={openQ} setOpenQ={setOpenQ} closeQ={closeQ} />
+      ))}
+      {scanning && <SkeletonRow thumb={{ w: 128, h: 72, r: 8 }} />}
+    </PopupFrame>
   );
 }
 
@@ -312,7 +256,7 @@ function Row({
   );
 }
 
-function QualityLine(p: {
+export function QualityLine(p: {
   open: boolean;
   toggle: () => void;
   close: () => void;

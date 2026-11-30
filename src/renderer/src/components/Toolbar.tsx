@@ -1,16 +1,29 @@
 import type { CSSProperties } from 'react';
 import type { Tab } from '@shared/types';
-import { LinkIcon, Magnet, VideoIcon } from '../icons';
+import { LinkIcon, Magnet, SendIcon, VideoIcon } from '../icons';
 
 interface Props {
   tab: Tab;
   setTab: (t: Tab) => void;
-  counts: { active: number; queued: number; torrent: number; normal: number; videos: number; videoActive: number; videoQueued: number };
+  counts: {
+    active: number;
+    queued: number;
+    torrent: number;
+    normal: number;
+    videos: number;
+    videoActive: number;
+    videoQueued: number;
+    telegram: number;
+    tgActive: number;
+    tgQueued: number;
+  };
   parallel: number;
 }
 
 /** yt-dlp video jobs that run at once (main/ytdlp/runner.ts). */
 const VIDEO_SLOTS = 3;
+/** Telegram downloads that run at once (main/telegram/engine.ts). */
+const TELEGRAM_SLOTS = 2;
 
 const tabStyle = (on: boolean): CSSProperties => ({
   display: 'inline-flex',
@@ -26,7 +39,7 @@ const tabStyle = (on: boolean): CSSProperties => ({
   color: on ? 'var(--accentText)' : 'var(--muted)'
 });
 
-/** Torrent / Normal / Videos tabs and the slot summary. */
+/** Torrent / Normal / Videos / Telegram tabs and the slot summary. */
 export function Toolbar({ tab, setTab, counts, parallel }: Props) {
   return (
     <div
@@ -54,10 +67,16 @@ export function Toolbar({ tab, setTab, counts, parallel }: Props) {
           <VideoIcon />
           Videos <span style={{ opacity: 0.75, fontWeight: 500 }}>{counts.videos}</span>
         </button>
+        <button role="tab" aria-selected={tab === 'telegram'} onClick={() => setTab('telegram')} style={tabStyle(tab === 'telegram')}>
+          <SendIcon />
+          Telegram <span style={{ opacity: 0.75, fontWeight: 500 }}>{counts.telegram}</span>
+        </button>
       </div>
       {/* Parallel downloads is set in Settings › Downloads & folders (Final Version design). */}
       <span className="muted" style={{ fontSize: 13 }}>
-        {tab === 'videos'
+        {tab === 'telegram'
+          ? `${Math.min(counts.tgActive, TELEGRAM_SLOTS)} of ${TELEGRAM_SLOTS} Telegram slots busy · ${counts.tgQueued} waiting`
+          : tab === 'videos'
           ? `${Math.min(counts.videoActive, VIDEO_SLOTS)} of ${VIDEO_SLOTS} video slots busy · ${counts.videoQueued} waiting`
           : `${Math.min(counts.active, parallel)} of ${parallel} slots busy · ${counts.queued} waiting`}
       </span>

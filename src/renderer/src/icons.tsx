@@ -174,3 +174,30 @@ export const ArrowRight = ({ size = 14, ...p }: P) => (
     <path d="m13 6 6 6-6 6" />
   </svg>
 );
+/** Paper plane: the Telegram tab. */
+export const SendIcon = ({ size = 16, ...p }: P) => (
+  <svg {...base(size, p)}>
+    <path d="m22 2-7 20-4-9-9-4z" />
+    <path d="M22 2 11 13" />
+  </svg>
+);
+/** Circular arrow: Fetch on the Telegram tab. */
+export const RefreshIcon = ({ size = 16, ...p }: P) => (
+  <svg {...base(size, p)} strokeWidth={2.2}>
+    <path d="M21 12a9 9 0 1 1-3-6.7" />
+    <path d="M21 4v5h-5" />
+  </svg>
+);
+/** File-type glyphs for the Telegram popup rows (design: V3 Fetch results). */
+export const TYPE_ICON: Record<'video' | 'audio' | 'doc' | 'link' | 'torrent', string> = {
+  video: 'M4 5h16v14H4zM10 9l5 3-5 3z',
+  audio: 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  doc: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6',
+  link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
+  torrent: 'M6 3v8a6 6 0 0 0 12 0V3M6 7h4M14 7h4'
+};
+export const TypeIcon = ({ type, size = 18 }: { type: keyof typeof TYPE_ICON; size?: number }) => (
+  <svg {...base(size, {})}>
+    <path d={TYPE_ICON[type]} />
+  </svg>
+);

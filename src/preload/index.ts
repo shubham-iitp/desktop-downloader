@@ -57,7 +57,22 @@ const api: DownloaderApi = {
   getDefaults: () => ipcRenderer.invoke('defaults:get'),
   setDefaults: (w) => ipcRenderer.invoke('defaults:set', w),
   firstRunAsk: () => ipcRenderer.invoke('firstRun:ask'),
-  firstRunDone: () => ipcRenderer.invoke('firstRun:done')
+  firstRunDone: () => ipcRenderer.invoke('firstRun:done'),
+  tgStatus: () => ipcRenderer.invoke('telegram:status'),
+  tgLoginQr: () => ipcRenderer.invoke('telegram:loginQr'),
+  tgLoginPhone: (phone) => ipcRenderer.invoke('telegram:loginPhone', phone),
+  tgResendCode: () => ipcRenderer.invoke('telegram:resendCode'),
+  tgSubmitCode: (code) => ipcRenderer.invoke('telegram:submitCode', code),
+  tgSubmitPassword: (pw) => ipcRenderer.invoke('telegram:submitPassword', pw),
+  tgCancelLogin: () => ipcRenderer.invoke('telegram:cancelLogin'),
+  tgLogout: () => ipcRenderer.invoke('telegram:logout'),
+  tgChats: () => ipcRenderer.invoke('telegram:chats'),
+  tgSetDropGroup: (key) => ipcRenderer.invoke('telegram:setDropGroup', key),
+  tgFetch: (hours) => ipcRenderer.invoke('telegram:fetch', hours),
+  tgCloseFetch: (id) => ipcRenderer.invoke('telegram:closeFetch', id),
+  tgAdd: (req) => ipcRenderer.invoke('telegram:add', req),
+  onTgStatus: on('telegram:status'),
+  onTgFetch: on('telegram:fetch')
 };
 
 contextBridge.exposeInMainWorld('dl', api);

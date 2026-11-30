@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  folderFor,
   tabOf,
   type AddJobRequest,
   type ErrorCode,
@@ -12,7 +13,8 @@ import {
   type JobUpdate,
   type ProbeResult,
   type Settings,
-  type Tab
+  type Tab,
+  type TelegramRef
 } from '@shared/types';
 import { canTransition } from '@shared/jobState';
 import { AUTO_RETRY_CODES, RETRY_BACKOFF_MS, friendlyError, mapAria2Error } from '@shared/errors';
@@ -26,6 +28,7 @@ import { infoHashFromMagnet, infoHashFromTorrent } from '../torrentHash';
 import { MediaRunner } from '../ytdlp/runner';
 import { qualityExt, qualityTag, ytdlpQualities, type YtInfo } from '../capture/classify';
 import type { ResolvedItem } from '../capture/session';
+import { partPath, TelegramRunner, type TelegramSource } from '../telegram/engine';
 
 interface A2File {
   index: string;
@@ -76,6 +79,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const isRemote = (url: string) => /^(https?|s?ftp|magnet):/i.test(url);
 const isTorrentUrl = (url: string) => /^https?:\/\//i.test(url) && /\.torrent$/i.test(url.split(/[?#]/)[0]);
 const isVideo = (j: Job) => j.engine === 'ytdlp';
+const isTg = (j: Job) => j.engine === 'telegram';
+/** yt-dlp and Telegram jobs never touch aria2. */
+const offAria2 = (j: Job) => j.engine === 'ytdlp' || j.engine === 'telegram';
 /** Statuses that hold a download slot. */
 const running = (s: JobStatus) => s === 'active' || s === 'postprocessing';
 
@@ -117,6 +123,9 @@ export class JobManager extends EventEmitter {
   private firstAttach = true;
   private media: MediaRunner;
   private services?: MediaServices;
+  private tg?: TelegramRunner;
+  /** Called when a Telegram download finds the session gone (revoked, logged out elsewhere). */
+  private onTgSignedOut?: () => void;
 
   constructor(
     private db: Db,
@@ -157,6 +166,138 @@ export class JobManager extends EventEmitter {
     this.services = m;
   }
 
+  /** V3: the Telegram engine reads files through the signed-in client. */
+  setTelegram(source: TelegramSource, onSignedOut: () => void): void {
+    this.onTgSignedOut = onSignedOut;
+    this.tg = new TelegramRunner(source, {
+      list: () => this.list(),
+      existsPolicy: () => this.settings.get().ifExists,
+      progress: (job) => this.markDirty(job),
+      started: (job) => {
+        job.waitUntil = undefined;
+        this.setStatus(job, 'active');
+        this.markDirty(job, true);
+      },
+      renamed: (job) => this.markDirty(job, true),
+      waiting: (job, seconds) => {
+        job.waitUntil = Date.now() + seconds * 1000;
+        job.speed = 0;
+        job.eta = null;
+        this.markDirty(job, true);
+      },
+      finished: (job, file, skipped) => {
+        job.waitUntil = undefined;
+        job.files = [file];
+        job.skipped = skipped || undefined;
+        if (skipped) job.doneBytes = 0;
+        this.complete(job, !skipped);
+      },
+      failed: (job, code, message, detail) => this.failTelegram(job, code, message, detail),
+      signedOut: () => this.onTgSignedOut?.()
+    });
+  }
+
+  /** Telegram jobs start once signed in. */
+  startTelegram(): void {
+    this.tg?.schedule();
+  }
+
+  /**
+   * One Telegram file becomes one job on the Telegram tab. It keeps the group and message id, so a
+   * fresh file reference can be read after a restart.
+   */
+  async addTelegram(file: { ref: TelegramRef; name: string; size: number; mime?: string }, dirIn?: string): Promise<Job> {
+    const s = this.settings.get();
+    const dir = path.resolve(dirIn || folderFor(s, 'telegram'));
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.accessSync(dir, fs.constants.W_OK);
+    } catch {
+      throw new AppError('DISK_ERROR', `Can't write to ${dir}. Pick another folder.`);
+    }
+    const name = sanitizeFilename(file.name) || 'telegram-file';
+    const dup = [...this.jobs.values()].find(
+      (j) => isTg(j) && j.telegram?.msgId === file.ref.msgId && j.telegram.peer.id === file.ref.peer.id && j.status !== 'completed'
+    );
+    if (dup) throw new AppError('FILE_EXISTS', `“${dup.title}” is already in your queue.`);
+    const now = Date.now();
+    const job: Job = {
+      id: crypto.randomUUID(),
+      kind: 'telegram',
+      url: `telegram:${file.ref.peer.id}/${file.ref.msgId}`,
+      title: name,
+      outName: name,
+      status: 'queued',
+      dir,
+      files: [],
+      totalBytes: file.size,
+      doneBytes: 0,
+      speed: 0,
+      uploadSpeed: 0,
+      eta: null,
+      connections: 1,
+      resumable: true,
+      host: 'Telegram',
+      engine: 'telegram',
+      telegram: file.ref,
+      options: {},
+      createdAt: now,
+      updatedAt: now
+    };
+    this.jobs.set(job.id, job);
+    this.markDirty(job, true);
+    this.tg?.schedule();
+    return job;
+  }
+
+  /** The Telegram session ended: unfinished Telegram jobs pause with "Sign in again to continue". */
+  async telegramSignedOut(): Promise<void> {
+    for (const j of this.list()) {
+      if (!isTg(j) || j.status === 'completed' || j.status === 'cancelled') continue;
+      await this.tg?.stop(j.id);
+      clearTimeout(this.retryTimers.get(j.id));
+      this.retryTimers.delete(j.id);
+      j.signedOut = true;
+      j.waitUntil = undefined;
+      if (j.status === 'error') this.setStatus(j, 'queued'); // error → paused goes through queued
+      this.setStatus(j, 'paused');
+      this.markDirty(j, true);
+    }
+  }
+
+  /** Signed in again: the jobs that paused for it carry on. */
+  telegramSignedIn(): void {
+    for (const j of this.list()) {
+      if (isTg(j) && j.signedOut) {
+        j.signedOut = undefined;
+        if (j.status === 'paused') this.setStatus(j, 'queued');
+        this.markDirty(j, true);
+      }
+    }
+    this.tg?.schedule();
+  }
+
+  private failTelegram(job: Job, code: ErrorCode, message: string, detail: string): void {
+    if (!this.jobs.has(job.id)) return;
+    job.waitUntil = undefined;
+    const retries = job.retries ?? 0;
+    const error: JobError = { code, message: code === 'NETWORK' ? friendlyError(code) : message, detail };
+    if (code === 'NETWORK' && retries < RETRY_BACKOFF_MS.length) {
+      job.retries = retries + 1;
+      const wait = RETRY_BACKOFF_MS[retries];
+      this.setError(job, { ...error, message: `Network error · retrying in ${wait >= 60_000 ? `${wait / 60_000} min` : `${wait / 1000} s`}` }, false);
+      this.retryTimers.set(
+        job.id,
+        setTimeout(() => {
+          this.retryTimers.delete(job.id);
+          void this.retry(job.id, true).catch((e) => log.warn('auto retry failed', e));
+        }, wait)
+      );
+      return;
+    }
+    this.setError(job, error);
+  }
+
   /** Starts video jobs (they don't wait for aria2). */
   startMedia(): void {
     this.media.schedule();
@@ -168,7 +309,8 @@ export class JobManager extends EventEmitter {
     for (const job of this.db.loadJobs()) {
       if (job.status === 'probing') continue;
       if (job.status === 'active' || job.status === 'postprocessing') job.status = 'queued'; // until reconciled / re-run
-      if (isVideo(job) && job.status === 'queued' && !this.settings.get().resumeOnLaunch) job.status = 'paused';
+      if (offAria2(job) && job.status === 'queued' && !this.settings.get().resumeOnLaunch) job.status = 'paused';
+      job.waitUntil = undefined;
       job.postNote = undefined;
       job.speed = 0;
       job.uploadSpeed = 0;
@@ -212,7 +354,8 @@ export class JobManager extends EventEmitter {
     if (this.pollTimer) clearInterval(this.pollTimer);
     // yt-dlp jobs resume from their .part files next launch.
     await this.media.shutdown();
-    for (const j of this.jobs.values()) if (isVideo(j) && running(j.status)) j.status = 'queued';
+    await this.tg?.shutdown(); // Telegram jobs resume from their .part files next launch
+    for (const j of this.jobs.values()) if (offAria2(j) && running(j.status)) j.status = 'queued';
     await this.clearProbes();
     const client = this.client;
     if (client?.connected) {
@@ -347,7 +490,7 @@ export class JobManager extends EventEmitter {
   async add(req: AddJobRequest): Promise<Job> {
     const s = this.settings.get();
     const tab = tabOf(req.kind);
-    const dir = path.resolve(req.dir || (tab === 'torrent' ? s.dirTorrent : tab === 'videos' ? s.dirVideos : s.dirNormal));
+    const dir = path.resolve(req.dir || folderFor(s, tab));
     try {
       fs.mkdirSync(dir, { recursive: true });
       fs.accessSync(dir, fs.constants.W_OK);
@@ -442,6 +585,13 @@ export class JobManager extends EventEmitter {
       this.media.schedule();
       return job;
     }
+    if (isTg(job)) {
+      await this.tg?.stop(job.id);
+      job.waitUntil = undefined;
+      this.setStatus(job, 'paused');
+      this.tg?.schedule();
+      return job;
+    }
     if (job.gid && this.client?.connected) {
       await this.client.call('aria2.pause', job.gid).catch(() => this.client?.call('aria2.forcePause', job.gid!).catch(() => {}));
     }
@@ -455,6 +605,12 @@ export class JobManager extends EventEmitter {
     if (isVideo(job)) {
       this.setStatus(job, 'queued');
       this.media.schedule();
+      return job;
+    }
+    if (isTg(job)) {
+      if (job.signedOut) throw new AppError('TELEGRAM_SIGNED_OUT', 'Sign in to Telegram again to continue.');
+      this.setStatus(job, 'queued');
+      this.tg?.schedule();
       return job;
     }
     const client = this.requireClient();
@@ -479,11 +635,12 @@ export class JobManager extends EventEmitter {
     if (job.status !== 'error') return job;
     clearTimeout(this.retryTimers.get(id));
     this.retryTimers.delete(id);
-    if (isVideo(job)) {
+    if (isVideo(job) || isTg(job)) {
       if (!auto) job.retries = 0;
       job.error = undefined;
       this.setStatus(job, 'queued');
-      this.media.schedule();
+      if (isTg(job)) this.tg?.schedule();
+      else this.media.schedule();
       return job;
     }
     const client = this.requireClient();
@@ -516,6 +673,12 @@ export class JobManager extends EventEmitter {
       // yt-dlp's leftovers: Title [720p].f137.mp4.part, Title [720p].mp4.ytdl, Title [720p].temp.mp4 …
       if (deleteFiles && job.status !== 'completed') paths = [...paths, ...videoPartials(job)];
     }
+    if (isTg(job)) {
+      await this.tg?.stop(job.id);
+      // A skipped job never wrote anything: the file on disk is someone else's.
+      if (job.skipped) paths = [];
+      else if (job.status !== 'completed') paths = [partPath(job)];
+    }
     if (deleteFiles && job.kind === 'torrent') {
       let all = job.torrentFiles ?? [];
       if (job.gid && client?.connected) {
@@ -540,6 +703,7 @@ export class JobManager extends EventEmitter {
     this.releaseCookies(job);
     this.scheduleFlush();
     if (isVideo(job)) this.media.schedule();
+    if (isTg(job)) this.tg?.schedule();
   }
 
   async clearCompleted(tab: Tab): Promise<void> {
@@ -548,7 +712,7 @@ export class JobManager extends EventEmitter {
 
   async setConnections(id: string, n: number): Promise<Job> {
     const job = this.get(id);
-    if (isVideo(job)) return job; // yt-dlp picks its own connections
+    if (offAria2(job)) return job; // yt-dlp picks its own connections; Telegram uses one
     const torrent = job.kind === 'torrent';
     const value = torrent ? Math.max(5, Math.min(200, n)) : Math.max(1, Math.min(job.resumable ? 16 : 1, n));
     job.connections = value;
@@ -583,7 +747,7 @@ export class JobManager extends EventEmitter {
    */
   async addMedia(item: ResolvedItem, quality: string, dirIn?: string): Promise<Job> {
     const s = this.settings.get();
-    const dir = path.resolve(dirIn || s.dirVideos);
+    const dir = path.resolve(dirIn || folderFor(s, 'videos'));
     try {
       fs.mkdirSync(dir, { recursive: true });
       fs.accessSync(dir, fs.constants.W_OK);
@@ -794,7 +958,7 @@ export class JobManager extends EventEmitter {
     const claimed = new Set<string>();
 
     for (const job of this.list()) {
-      if (isVideo(job)) continue; // yt-dlp jobs never touch aria2
+      if (offAria2(job)) continue; // yt-dlp and Telegram jobs never touch aria2
       const live = job.status === 'queued' || job.status === 'active' || job.status === 'paused';
       const s = job.gid ? known.get(job.gid) : undefined;
       if (!live) {
@@ -1011,15 +1175,15 @@ export class JobManager extends EventEmitter {
     this.markDirty(job);
   }
 
-  private complete(job: Job): void {
+  private complete(job: Job, notify = true): void {
     if (job.status === 'completed') return;
-    if (job.totalBytes) job.doneBytes = job.totalBytes;
+    if (job.totalBytes && !job.skipped) job.doneBytes = job.totalBytes;
     job.speed = 0;
     job.eta = null;
     job.error = undefined;
     job.completedAt = Date.now();
     this.setStatus(job, 'completed');
-    if (this.settings.get().notifyDone) this.notifier.done(job);
+    if (notify && this.settings.get().notifyDone) this.notifier.done(job);
     if (job.kind === 'media') this.releaseCookies(job);
   }
 
@@ -1112,7 +1276,7 @@ export class JobManager extends EventEmitter {
   private async poll(): Promise<void> {
     const client = this.client;
     const live = [...this.jobs.values()].some(
-      (j) => !isVideo(j) && (j.status === 'active' || j.status === 'queued' || (j.status === 'completed' && j.uploadSpeed > 0))
+      (j) => !offAria2(j) && (j.status === 'active' || j.status === 'queued' || (j.status === 'completed' && j.uploadSpeed > 0))
     );
     if (!live || !client?.connected) {
       if (this.pollTimer) clearInterval(this.pollTimer);

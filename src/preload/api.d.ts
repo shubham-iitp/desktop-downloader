@@ -14,7 +14,11 @@ import type {
   ProbeResult,
   Result,
   Settings,
-  Tab
+  Tab,
+  TelegramAddRequest,
+  TelegramChat,
+  TelegramFetchUpdate,
+  TelegramStatus
 } from '../shared/types';
 
 /** The typed API the preload exposes to the renderer as `window.dl`. */
@@ -74,6 +78,25 @@ export interface DownloaderApi {
   /** True on the first open of a fresh install (or of the portable exe). */
   firstRunAsk(): Promise<boolean>;
   firstRunDone(): Promise<void>;
+
+  // V3: Telegram
+  tgStatus(): Promise<TelegramStatus>;
+  /** Sign-in progress arrives on onTgStatus (QR images, code, password, done). */
+  tgLoginQr(): Promise<void>;
+  tgLoginPhone(phone: string): Promise<void>;
+  tgResendCode(): Promise<void>;
+  tgSubmitCode(code: string): Promise<void>;
+  tgSubmitPassword(password: string): Promise<void>;
+  tgCancelLogin(): Promise<void>;
+  tgLogout(): Promise<void>;
+  tgChats(): Promise<Result<TelegramChat[]>>;
+  tgSetDropGroup(key: string): Promise<Result<TelegramStatus>>;
+  /** Starts a Fetch; items stream on onTgFetch. */
+  tgFetch(hours: number): Promise<Result<string>>;
+  tgCloseFetch(fetchId: string): Promise<void>;
+  tgAdd(req: TelegramAddRequest): Promise<Result<{ added: Partial<Record<Tab, number>>; failures: string[] }>>;
+  onTgStatus(cb: (s: TelegramStatus) => void): () => void;
+  onTgFetch(cb: (u: TelegramFetchUpdate) => void): () => void;
 }
 
 declare global {

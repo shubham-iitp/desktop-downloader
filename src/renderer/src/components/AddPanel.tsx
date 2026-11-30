@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AddJobRequest, JobError, ProbeResult, Settings, Tab } from '@shared/types';
+import { folderFor, type AddJobRequest, type JobError, type ProbeResult, type Settings, type Tab } from '@shared/types';
 import { formatBytes } from '@shared/limits';
 import { Clipboard, FileIcon, Folder, Plus, Search } from '../icons';
 
@@ -51,7 +51,7 @@ export function AddPanel({ tab, settings, openTorrentTick, incoming, onIncomingT
   const [failure, setFailure] = useState<Failure | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [fileQuery, setFileQuery] = useState('');
-  const [folder, setFolder] = useState(isT ? settings.dirTorrent : settings.dirNormal);
+  const [folder, setFolder] = useState(folderFor(settings, isT ? 'torrent' : 'normal'));
   const [showHeaders, setShowHeaders] = useState(false);
   const [headersText, setHeadersText] = useState('');
   const [existsPrompt, setExistsPrompt] = useState<string | null>(null);
@@ -60,8 +60,9 @@ export function AddPanel({ tab, settings, openTorrentTick, incoming, onIncomingT
   const lastTick = useRef(openTorrentTick);
 
   useEffect(() => {
-    setFolder(isT ? settings.dirTorrent : settings.dirNormal);
-  }, [isT, settings.dirTorrent, settings.dirNormal]);
+    setFolder(folderFor(settings, isT ? 'torrent' : 'normal'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isT, settings.dirTorrent, settings.dirNormal, settings.oneFolder]);
 
   const headers = () =>
     headersText
