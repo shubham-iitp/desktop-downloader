@@ -20,7 +20,7 @@ The builds aren't code-signed yet, so Windows SmartScreen may warn: **More info 
 - **Torrent file picker.** Torrents are added paused, their file list is read, and only the files you pick are downloaded.
 - **Fast, resumable downloads.** Files are split into up to 16 parts, and paused or unfinished downloads resume after a restart through aria2's session file and `.aria2` control files.
 - **Per-row controls.** Connections (or peers) stepper, pause/resume, open folder, remove, and retry plus *Copy details* on a failure. Network errors retry 3× automatically (5 s, 30 s, 2 min).
-- **Close button asks:** *Hide to tray* (downloads keep running), *Quit* (saves the session and stops aria2c) or *Cancel*. Tray Quit and Ctrl+Q / ⌘Q quit without asking.
+- **Close button:** quits straight away when nothing is downloading. While something is downloading or queued it asks: *Hide to tray* (downloads keep running), *Quit* (saves the session and stops aria2c) or *Cancel*. Tray Quit and Ctrl+Q / ⌘Q quit without asking.
 - **Settings.** General, Downloads & folders (one folder per tab, or *Save everything to one folder*, which keeps the others for later), Engines (aria2c, yt-dlp, ffmpeg, Deno; speed and upload limits, seeding, history), Video capture (default browser, added browsers, *Clear capture browser data*), Telegram (account, log out, drop group, default range) and Appearance (Dark / Light / System theme, 10 fonts, compact density).
 - **Repair screen** if aria2c is missing, blocked by antivirus, or keeps crashing.
 
@@ -78,6 +78,8 @@ MAIN_VITE_TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
 ```
 
 A build without them shows *Telegram isn't set up in this build* on the Telegram tab.
+
+**Releases** are built on GitHub (`.github/workflows/release.yml`): commit your work, then `npm version minor` (or `patch`) and `git push --follow-tags`. The tag builds the Windows installer and portable exe and attaches them to a draft release; write the notes and publish it. The workflow needs the `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` repository secrets, and stops if the tag doesn't match `package.json` or that release already exists.
 
 Icons are generated with `node scripts/make-icons.mjs`.
 

@@ -16,7 +16,7 @@ const LABELS: Record<SettingsSection, string> = {
   appearance: 'Appearance'
 };
 const INTROS: Record<SettingsSection, string> = {
-  general: 'How Downloader starts and tells you what happened. Closing the window always asks whether to hide to the tray or quit.',
+  general: 'How Downloader starts and tells you what happened. While something is downloading, closing the window asks whether to hide to the tray or quit; otherwise it quits.',
   downloads: 'Where files go and the defaults new downloads start with. You can still change them per download.',
   engine: 'aria2c handles file links and torrents. yt-dlp, with ffmpeg and Deno, handles videos. All of them ship with the app.',
   capture: 'Fetch videos opens pages in a browser the app watches. Choose which browser, and manage what it remembers.',

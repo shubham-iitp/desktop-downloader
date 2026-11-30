@@ -1,0 +1,111 @@
+# Builds the Windows installer and portable exe and attaches them to a DRAFT GitHub release.
+#
+#   npm version minor          # or patch: bumps package.json + lock, commits, tags vX.Y.Z
+#   git push --follow-tags     # the tag starts this workflow
+#
+# Then open the draft on GitHub's Releases page, write the notes and click Publish. Installed copies
+# only auto-update once it is published. "Run workflow" on the Actions page builds the current
+# package.json version from any branch.
+#
+# Repository secrets needed (Settings › Secrets and variables › Actions):
+#   TELEGRAM_API_ID, TELEGRAM_API_HASH   the app's Telegram credentials (same values as .env.local)
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write # create the draft release and upload its files
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the version
+        id: version
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match package.json version $v. Delete the tag, fix the version, tag again."
+            exit 1
+          fi
+          if gh release view "v$v" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::A release for v$v already exists (published or draft). Bump the version, or delete that release first."
+            exit 1
+          fi
+
+      - name: Check the Telegram credentials
+        env:
+          ID: ${{ secrets.TELEGRAM_API_ID }}
+          HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if ! [[ "$ID" =~ ^[0-9]+$ ]] || ! [[ "$HASH" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            echo "::error::Add the TELEGRAM_API_ID and TELEGRAM_API_HASH repository secrets (Settings › Secrets and variables › Actions)."
+            exit 1
+          fi
+
+      - run: npm ci
+
+      - run: npm test
+
+      - name: Fetch the pinned engines (aria2c, yt-dlp, ffmpeg, Deno)
+        run: npm run fetch-binaries
+
+      - name: Build the app
+        env:
+          MAIN_VITE_TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          MAIN_VITE_TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: npx electron-vite build
+
+      - name: Package the installer and portable exe
+        run: npx electron-builder --win nsis portable --publish never
+
+      - name: Create the draft release
+        env:
+          V: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir dist-release
+          cp "release/Desktop Downloader Setup $V.exe" "dist-release/Desktop-Downloader-Setup-$V.exe"
+          cp "release/Desktop Downloader Setup $V.exe.blockmap" "dist-release/Desktop-Downloader-Setup-$V.exe.blockmap"
+          cp "release/Desktop-Downloader-$V-portable.exe" release/latest.yml dist-release/
+          cd dist-release
+          sha256sum -b "Desktop-Downloader-Setup-$V.exe" "Desktop-Downloader-$V-portable.exe" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cat > notes.md <<EOF
+          ## Download
+          - **Desktop-Downloader-Setup-$V.exe** is the installer, with auto-updates.
+          - **Desktop-Downloader-$V-portable.exe** needs no install: download and run it.
+
+          Unsigned build: Windows SmartScreen may warn (More info → Run anyway). Verify with SHA256SUMS.txt.
+
+          ## New in $V
+          - (write the notes, then publish)
+
+          Install over an older version: quit Downloader first (tray icon → Quit), then run the installer.
+          EOF
+          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "Desktop Downloader $V" --notes-file notes.md \
+            "Desktop-Downloader-Setup-$V.exe" "Desktop-Downloader-$V-portable.exe" \
+            "Desktop-Downloader-Setup-$V.exe.blockmap" latest.yml SHA256SUMS.txt
+          echo "Draft release v$V created: open Releases on GitHub to write the notes and publish it."

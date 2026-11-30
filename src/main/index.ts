@@ -221,12 +221,15 @@ function createWindow() {
     if (!startHidden || pendingLink) win?.show();
   });
 
-  // The close button always asks: Hide to tray / Quit / Cancel (rendered by the app's own dialog).
+  // The close button asks Hide to tray / Quit / Cancel (the app's own dialog) only while something is
+  // downloading or waiting to; with nothing in progress it just quits.
   win.on('close', (e) => {
     if (quitting) return; // explicit quit: no prompt
     e.preventDefault();
     if (!win?.isVisible()) return;
-    sendCommand('ask-close');
+    const c = jobs.counts();
+    if (c.active + c.queued > 0) sendCommand('ask-close');
+    else app.quit();
   });
 
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
