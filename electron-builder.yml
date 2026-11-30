@@ -4,6 +4,10 @@ directories:
   output: release
   buildResources: build
 asar: true
+# No native modules of our own (SQLite is Electron's node:sqlite). GramJS's optional helpers
+# (bufferutil, utf-8-validate) ship N-API prebuilds and fall back to JavaScript, so skip
+# electron-rebuild: it needs a C++ toolchain and has nothing to do here.
+npmRebuild: false
 files:
   - out/**
   - package.json

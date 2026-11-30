@@ -1,15 +1,22 @@
 // Types shared by the main process, the preload bridge and the renderer.
 
-export type JobKind = 'file' | 'torrent' | 'metalink' | 'media';
+export type JobKind = 'file' | 'torrent' | 'metalink' | 'media' | 'telegram';
 /** `postprocessing` = ffmpeg merging or extracting audio, yt-dlp jobs only. */
 export type JobStatus = 'probing' | 'queued' | 'active' | 'postprocessing' | 'paused' | 'completed' | 'error' | 'cancelled';
 
 /** Which tab of the main window a job belongs to. */
-export type Tab = 'torrent' | 'normal' | 'videos';
-export const tabOf = (kind: JobKind): Tab => (kind === 'torrent' ? 'torrent' : kind === 'media' ? 'videos' : 'normal');
+export type Tab = 'torrent' | 'normal' | 'videos' | 'telegram';
+export const tabOf = (kind: JobKind): Tab =>
+  kind === 'torrent' ? 'torrent' : kind === 'media' ? 'videos' : kind === 'telegram' ? 'telegram' : 'normal';
 
-/** Which program downloads a job. Everything except yt-dlp video jobs runs through aria2. */
-export type Engine = 'aria2' | 'ytdlp';
+/** The folder new downloads on a tab go to: its own, or the file-links folder when "one folder" is on. */
+export function folderFor(s: Pick<Settings, 'dirNormal' | 'dirTorrent' | 'dirVideos' | 'dirTelegram' | 'oneFolder'>, tab: Tab): string {
+  if (s.oneFolder) return s.dirNormal;
+  return tab === 'torrent' ? s.dirTorrent : tab === 'videos' ? s.dirVideos : tab === 'telegram' ? s.dirTelegram : s.dirNormal;
+}
+
+/** Which program downloads a job. Everything except yt-dlp video jobs and Telegram files runs through aria2. */
+export type Engine = 'aria2' | 'ytdlp' | 'telegram';
 
 export type ErrorCode =
   | 'NOT_A_FILE'
@@ -26,6 +33,8 @@ export type ErrorCode =
   | 'FORMAT_UNAVAILABLE'
   | 'MERGE_FAILED'
   | 'EXTRACTOR'
+  | 'TELEGRAM_SIGNED_OUT'
+  | 'TELEGRAM'
   | 'UNKNOWN';
 
 export interface JobError {
@@ -80,6 +89,14 @@ export interface Job {
   media?: MediaSpec;
   /** While postprocessing: what ffmpeg is doing ("Merging video and audio…"). */
   postNote?: string;
+  /** Telegram files: where the file lives, so a fresh file reference can be read after a restart. */
+  telegram?: TelegramRef;
+  /** Completed without downloading: the file already existed and "If the file already exists" is Skip. */
+  skipped?: boolean;
+  /** Telegram asked to wait (FLOOD_WAIT) until this time (ms); the job resumes by itself. */
+  waitUntil?: number;
+  /** Paused because the Telegram session ended; resumes after signing in again. */
+  signedOut?: boolean;
   error?: JobError;
   retries?: number;
   createdAt: number;
@@ -213,6 +230,118 @@ export interface CaptureUpdate {
 
 export type CaptureStartError = 'NO_BROWSER' | 'NO_START' | 'BUSY' | 'BAD_URL';
 
+// ---------------------------------------------------------------- V3: Telegram
+
+/** A group or channel the app can read (stored ids are strings: they don't fit in a JS number safely). */
+export interface TelegramPeer {
+  kind: 'channel' | 'chat';
+  id: string;
+  accessHash?: string;
+}
+
+/** A Telegram job's message: the drop group and the message id. */
+export interface TelegramRef {
+  peer: TelegramPeer;
+  msgId: number;
+  mime?: string;
+}
+
+export interface TelegramChat {
+  /** `${kind}:${id}` */
+  key: string;
+  name: string;
+  /** "Private group · only you · 3 topics" */
+  sub: string;
+  /** Set when other people post there too. */
+  warn?: string;
+}
+
+export interface TelegramDropGroup {
+  peer: TelegramPeer;
+  name: string;
+  /** "Private group · 3 topics, all read on Fetch" */
+  sub: string;
+}
+
+export interface TelegramAccount {
+  name: string;
+  username?: string;
+  /** "+91 98765 •••10" */
+  phone?: string;
+  since: number;
+}
+
+export type TelegramLoginPhase = 'idle' | 'qr' | 'phone' | 'code' | 'password' | 'done';
+
+export interface TelegramLogin {
+  phase: TelegramLoginPhase;
+  /** QR phase: the code as an SVG data: URL. */
+  qr?: string;
+  /** Code phase: the number the code went to, masked. */
+  phoneMasked?: string;
+  /** Code phase: true when the code went to the Telegram app, false for SMS. */
+  viaApp?: boolean;
+  /** Password phase: the account's password hint. */
+  hint?: string;
+  error?: string;
+  busy?: boolean;
+}
+
+export interface TelegramStatus {
+  /** False when this build has no Telegram API credentials. */
+  configured: boolean;
+  signedIn: boolean;
+  account?: TelegramAccount;
+  dropGroup?: TelegramDropGroup;
+  /** The saved drop group can't be opened any more. */
+  groupGone?: boolean;
+  /** The session was ended from another device. */
+  revoked?: boolean;
+  login: TelegramLogin;
+}
+
+export type TelegramItemType = 'video' | 'audio' | 'doc' | 'link' | 'torrent';
+/** tg = Telegram file, tgtorrent = .torrent document, magnet, aria2 = direct link, ytdlp = video page. */
+export type TelegramItemSrc = 'tg' | 'tgtorrent' | 'magnet' | 'aria2' | 'ytdlp';
+
+/** One row of the Telegram popup. */
+export interface TelegramItem {
+  id: string;
+  type: TelegramItemType;
+  src: TelegramItemSrc;
+  name: string;
+  size?: number;
+  /** "Telegram file · video/mp4 · forwarded from CS Lectures" */
+  meta: string;
+  /** Message time, ms. */
+  when: number;
+  /** A link still being checked. */
+  checking?: boolean;
+  qualities?: QualityOption[];
+  defaultQuality?: string;
+}
+
+export interface TelegramFetchUpdate {
+  fetchId: string;
+  phase: 'reading' | 'checking' | 'done';
+  hours: number;
+  /** Messages read so far. */
+  read: number;
+  /** Links still being checked. */
+  checking: number;
+  /** Stopped at the 1,000-message cap. */
+  capped: boolean;
+  items: TelegramItem[];
+  error?: string;
+}
+
+export interface TelegramAddRequest {
+  fetchId: string;
+  picks: { itemId: string; quality?: string }[];
+  /** Folder for Telegram files (links, torrents and videos use their own tab's folder). */
+  dir: string;
+}
+
 export interface EngineInfo {
   name: string;
   version: string;
@@ -266,6 +395,9 @@ export interface Settings {
   dirNormal: string;
   dirTorrent: string;
   dirVideos: string;
+  dirTelegram: string;
+  /** Every download goes to dirNormal; the other folders are kept for when this is turned off. */
+  oneFolder: boolean;
   connectionsPerFile: number;
   peersPerTorrent: number;
   ifExists: ExistsPolicy;
@@ -284,6 +416,10 @@ export interface Settings {
   /** Default browser id for Fetch videos ('' = the first one found). */
   captureBrowser: string;
   customBrowsers: CustomBrowser[];
+  // Telegram
+  telegramDropGroup: TelegramDropGroup | null;
+  /** Hours the Telegram tab's range starts at: 6, 24 or 168. */
+  telegramDefaultRange: number;
 }
 
 export type EngineState = 'starting' | 'running' | 'restarting' | 'missing' | 'crashed';

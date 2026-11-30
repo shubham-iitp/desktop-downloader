@@ -57,6 +57,10 @@ export function friendlyError(code: ErrorCode, raw?: string): string {
       return 'That quality isn’t available any more · fetch the page again';
     case 'MERGE_FAILED':
       return 'Couldn’t merge video and audio with ffmpeg · retry';
+    case 'TELEGRAM_SIGNED_OUT':
+      return 'Sign in again to continue';
+    case 'TELEGRAM':
+      return raw ? `Telegram couldn’t send this file · ${raw}` : 'Telegram couldn’t send this file';
     case 'EXTRACTOR':
       return raw ? `yt-dlp couldn’t download this · ${raw}` : 'yt-dlp couldn’t download this';
     default:

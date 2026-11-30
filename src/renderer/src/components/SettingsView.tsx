@@ -1,17 +1,18 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { FONTS, type Browser, type DefaultsState, type EngineInfo, type EngineStatus, type EnginesStatus, type FontName, type Settings } from '@shared/types';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { FONTS, type Browser, type DefaultsState, type EngineInfo, type EngineStatus, type EnginesStatus, type FontName, type Settings, type TelegramStatus } from '@shared/types';
 import { ChevronLeft } from '../icons';
 import { useTick } from '../hooks';
 import { TitleBar } from './TitleBar';
 import { Dropdown, SpeedSlider, Stepper, Switch } from './controls';
 
-export type SettingsSection = 'general' | 'downloads' | 'engine' | 'capture' | 'appearance';
+export type SettingsSection = 'general' | 'downloads' | 'engine' | 'capture' | 'telegram' | 'appearance';
 
 const LABELS: Record<SettingsSection, string> = {
   general: 'General',
   downloads: 'Downloads & folders',
   engine: 'Engines',
   capture: 'Video capture',
+  telegram: 'Telegram',
   appearance: 'Appearance'
 };
 const INTROS: Record<SettingsSection, string> = {
@@ -19,6 +20,7 @@ const INTROS: Record<SettingsSection, string> = {
   downloads: 'Where files go and the defaults new downloads start with. You can still change them per download.',
   engine: 'aria2c handles file links and torrents. yt-dlp, with ffmpeg and Deno, handles videos. All of them ship with the app.',
   capture: 'Fetch videos opens pages in a browser the app watches. Choose which browser, and manage what it remembers.',
+  telegram: 'Your Telegram account and the drop group the Telegram tab reads.',
   appearance: 'How Downloader looks.'
 };
 
@@ -32,41 +34,53 @@ interface Props {
   theme: 'light' | 'dark';
   onBack: () => void;
   version: string;
+  tg: TelegramStatus | null;
+  /** Back to the main window on the Telegram tab (to connect, or to change the drop group). */
+  onOpenTelegram: () => void;
 }
 
-export function SettingsView({ settings: s, update, section, setSection, engine, isMac, onBack, version }: Props) {
+export function SettingsView({ settings: s, update, section, setSection, engine, isMac, onBack, version, tg, onOpenTelegram }: Props) {
+  // Only the settings scroll; the section list stays put. Each section opens at its top.
+  const pane = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    pane.current?.scrollTo({ top: 0 });
+  }, [section]);
   return (
     <>
       <TitleBar isMac={isMac} title="Downloader · Settings" />
-      <div className="scroll" style={{ flex: 1, minHeight: 0 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 28, padding: 24 }}>
-          <nav aria-label="Settings sections" style={{ flex: '1 1 200px', maxWidth: 220, display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <button className="btn st-btn" onClick={onBack} style={{ width: 'fit-content', marginBottom: 12 }}>
-              <ChevronLeft />
-              Downloads
+      <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+        <nav
+          aria-label="Settings sections"
+          className="scroll"
+          style={{ flex: 'none', width: 244, boxSizing: 'border-box', padding: '24px 0 24px 24px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}
+        >
+          <button className="btn st-btn" onClick={onBack} style={{ width: 'fit-content', marginBottom: 12 }}>
+            <ChevronLeft />
+            Downloads
+          </button>
+          {(Object.keys(LABELS) as SettingsSection[]).map((k) => (
+            <button
+              key={k}
+              aria-current={k === section ? 'page' : undefined}
+              onClick={() => setSection(k)}
+              style={{
+                textAlign: 'left',
+                padding: '9px 12px',
+                borderRadius: 8,
+                cursor: 'pointer',
+                background: k === section ? 'var(--panel)' : 'transparent',
+                border: `1px solid ${k === section ? 'var(--line)' : 'transparent'}`,
+                color: k === section ? 'var(--text)' : 'var(--muted)',
+                fontWeight: k === section ? 600 : 500
+              }}
+            >
+              {LABELS[k]}
             </button>
-            {(Object.keys(LABELS) as SettingsSection[]).map((k) => (
-              <button
-                key={k}
-                aria-current={k === section ? 'page' : undefined}
-                onClick={() => setSection(k)}
-                style={{
-                  textAlign: 'left',
-                  padding: '9px 12px',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  background: k === section ? 'var(--panel)' : 'transparent',
-                  border: `1px solid ${k === section ? 'var(--line)' : 'transparent'}`,
-                  color: k === section ? 'var(--text)' : 'var(--muted)',
-                  fontWeight: k === section ? 600 : 500
-                }}
-              >
-                {LABELS[k]}
-              </button>
-            ))}
-          </nav>
+          ))}
+        </nav>
 
-          <main style={{ flex: '999 1 560px', minWidth: 0, maxWidth: 820, display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div ref={pane} className="scroll" style={{ flex: 1, minWidth: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
+          <main style={{ maxWidth: 820, padding: '24px 24px 24px 28px', display: 'flex', flexDirection: 'column', gap: 18 }}>
             <div>
               <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700 }}>{LABELS[section]}</h1>
               <p className="muted" style={{ margin: '6px 0 0', lineHeight: 1.55 }}>
@@ -77,6 +91,7 @@ export function SettingsView({ settings: s, update, section, setSection, engine,
             {section === 'downloads' && <Downloads s={s} update={update} />}
             {section === 'engine' && <Engine s={s} update={update} engine={engine} />}
             {section === 'capture' && <Capture s={s} update={update} />}
+            {section === 'telegram' && <TelegramSettings s={s} update={update} tg={tg} onOpenTelegram={onOpenTelegram} />}
             {section === 'appearance' && <Appearance s={s} update={update} />}
           </main>
         </div>
@@ -176,38 +191,54 @@ function Downloads({ s, update }: SectionProps) {
   const [dirN, setDirN] = useState(s.dirNormal);
   const [dirT, setDirT] = useState(s.dirTorrent);
   const [dirV, setDirV] = useState(s.dirVideos);
-  const browse = async (key: 'dirNormal' | 'dirTorrent' | 'dirVideos', cur: string, set: (v: string) => void) => {
+  const [dirG, setDirG] = useState(s.dirTelegram);
+  type DirKey = 'dirNormal' | 'dirTorrent' | 'dirVideos' | 'dirTelegram';
+  const browse = async (key: DirKey, cur: string, set: (v: string) => void) => {
     const dir = await window.dl.pickFolder(cur);
     if (dir) {
       set(dir);
       update({ [key]: dir });
     }
   };
+  // With "one folder" on, the other folders are only shown (greyed): their paths are kept, not changed.
+  const folder = (id: string, key: DirKey, val: string, set: (v: string) => void, follows: boolean) => (
+    <div style={{ display: 'flex', gap: 8 }}>
+      <input
+        id={id}
+        className="st-path"
+        value={val}
+        disabled={follows}
+        title={follows ? `Kept for when “Save everything to one folder” is off` : undefined}
+        onChange={(e) => set(e.target.value)}
+        onBlur={() => val && update({ [key]: val })}
+        style={follows ? { opacity: 0.5 } : undefined}
+      />
+      <button className="btn st-btn" disabled={follows} onClick={() => void browse(key, val, set)} style={follows ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}>
+        Browse…
+      </button>
+    </div>
+  );
+  const one = s.oneFolder;
+  const via = (hint: string) => (one ? 'Not used now: everything goes to the folder for file links. This folder is kept for when you turn that off.' : hint);
   return (
     <div className="st-card">
-      <Row title="Folder for file links" hint="Used by the Normal tab unless you pick another." labelFor="st-dir-n">
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input id="st-dir-n" className="st-path" value={dirN} onChange={(e) => setDirN(e.target.value)} onBlur={() => dirN && update({ dirNormal: dirN })} />
-          <button className="btn st-btn" onClick={() => void browse('dirNormal', dirN, setDirN)}>
-            Browse…
-          </button>
-        </div>
+      <Row
+        title="Save everything to one folder"
+        hint="Torrents, videos and Telegram files go to the folder for file links too. Your other folders are kept, and come back when you turn this off."
+      >
+        <Switch on={one} label="Save everything to one folder" onChange={(v) => update({ oneFolder: v })} />
       </Row>
-      <Row title="Folder for torrents" hint="Used by the Torrent tab." labelFor="st-dir-t">
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input id="st-dir-t" className="st-path" value={dirT} onChange={(e) => setDirT(e.target.value)} onBlur={() => dirT && update({ dirTorrent: dirT })} />
-          <button className="btn st-btn" onClick={() => void browse('dirTorrent', dirT, setDirT)}>
-            Browse…
-          </button>
-        </div>
+      <Row title="Folder for file links" hint={one ? 'Every download goes here while “Save everything to one folder” is on.' : 'Used by the Normal tab unless you pick another.'} labelFor="st-dir-n">
+        {folder('st-dir-n', 'dirNormal', dirN, setDirN, false)}
       </Row>
-      <Row title="Folder for videos" hint="Where Fetch videos saves to. You can pick another in the list of videos found." labelFor="st-dir-v">
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input id="st-dir-v" className="st-path" value={dirV} onChange={(e) => setDirV(e.target.value)} onBlur={() => dirV && update({ dirVideos: dirV })} />
-          <button className="btn st-btn" onClick={() => void browse('dirVideos', dirV, setDirV)}>
-            Browse…
-          </button>
-        </div>
+      <Row title="Folder for torrents" hint={via('Used by the Torrent tab.')} labelFor="st-dir-t">
+        {folder('st-dir-t', 'dirTorrent', dirT, setDirT, one)}
+      </Row>
+      <Row title="Folder for videos" hint={via('Where Fetch videos saves to. You can pick another in the list of videos found.')} labelFor="st-dir-v">
+        {folder('st-dir-v', 'dirVideos', dirV, setDirV, one)}
+      </Row>
+      <Row title="Folder for Telegram" hint={via('Where Telegram files save to. You can pick another in the list Fetch shows.')} labelFor="st-dir-g">
+        {folder('st-dir-g', 'dirTelegram', dirG, setDirG, one)}
       </Row>
       <Row title="Parallel downloads" hint="How many downloads run at once, across both tabs. The rest wait in the queue.">
         <Stepper value={s.maxConcurrent} min={1} max={10} onChange={(n) => update({ maxConcurrent: n })} decLabel="Fewer parallel downloads" incLabel="More parallel downloads" />
@@ -494,6 +525,107 @@ function Capture({ s, update }: SectionProps) {
         >
           Clear capture browser data
         </button>
+      </div>
+    </>
+  );
+}
+
+function TelegramSettings({ s, update, tg, onOpenTelegram }: SectionProps & { tg: TelegramStatus | null; onOpenTelegram: () => void }) {
+  const [busy, setBusy] = useState(false);
+  if (!tg) return null;
+  const a = tg.account;
+  const since = a ? new Date(a.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+  const g = tg.dropGroup;
+  return (
+    <>
+      {!tg.configured && (
+        <div className="st-card" style={{ padding: 16 }}>
+          <div className="st-t">Telegram isn’t set up in this build</div>
+          <div className="st-h">This copy was built without Telegram API credentials, so it can’t sign in.</div>
+        </div>
+      )}
+      {tg.configured && (
+        <div className="st-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {tg.signedIn && a ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <span
+                  aria-hidden
+                  style={{ flex: 'none', width: 40, height: 40, borderRadius: '50%', background: 'var(--accent)', color: 'var(--accentText)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}
+                >
+                  {a.name
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((w) => w[0]!.toUpperCase())
+                    .join('')}
+                </span>
+                <div style={{ flex: 1, minWidth: 200 }}>
+                  <div className="st-t">{a.name}</div>
+                  <div className="st-h">{[a.username ? `@${a.username}` : '', a.phone ?? '', `signed in on this computer since ${since}`].filter(Boolean).join(' · ')}</div>
+                </div>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void window.dl.tgLogout().finally(() => setBusy(false));
+                  }}
+                  style={{ height: 36, padding: '0 14px', borderRadius: 8, border: '1px solid var(--err)', background: 'transparent', color: 'var(--err)', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  {busy ? 'Logging out…' : 'Log out'}
+                </button>
+              </div>
+              <div className="st-h" style={{ marginTop: 0 }}>
+                Log out ends this session on Telegram too, so it disappears from Settings › Devices in your Telegram app. Telegram downloads in the queue pause until you sign in again.
+              </div>
+            </>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+              <div>
+                <div className="st-t">Not signed in</div>
+                <div className="st-h">{tg.revoked ? 'This session was ended from another device. Connect again from the Telegram tab.' : 'Connect from the Telegram tab.'}</div>
+              </div>
+              <button className="btn st-btn" onClick={onOpenTelegram}>
+                Open Telegram tab
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="st-card">
+        {tg.signedIn && (
+          <Row title="Drop group" hint={g ? `${g.name} · ${g.sub}. Fetch reads all of it.` : 'Not picked yet.'}>
+            <button className="btn st-btn" onClick={onOpenTelegram}>
+              Change…
+            </button>
+          </Row>
+        )}
+        <Row title="Default time range" hint="What the Telegram tab starts with. You can pick another range, or a custom one, before each Fetch." id="lbl-tgrange">
+          <Dropdown
+            labelId="lbl-tgrange"
+            value={String(s.telegramDefaultRange)}
+            onChange={(v) => update({ telegramDefaultRange: Number(v) })}
+            options={[
+              ['6', 'Last 6 hours'],
+              ['24', 'Last 24 hours'],
+              ['168', 'Last 7 days']
+            ]}
+          />
+        </Row>
+        <Row title="Telegram downloads at a time" hint="Fixed at 2 to stay within Telegram's limits. Premium accounts download faster.">
+          <span style={{ fontWeight: 700, fontSize: 15, minWidth: 24, textAlign: 'center' }}>2</span>
+        </Row>
+      </div>
+      <div className="st-card" style={{ padding: 16 }}>
+        <div className="st-t">What this app does with your account</div>
+        <ul className="st-h" style={{ margin: '8px 0 0', paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <li>Reads only the drop group, and only when you click Fetch.</li>
+          <li>Never sends, edits, deletes or reacts to messages.</li>
+          <li>Keeps the session encrypted on this computer and never logs it.</li>
+          <li>
+            A file that's already on disk follows <b>If the file already exists</b> in Downloads &amp; folders.
+          </li>
+        </ul>
       </div>
     </>
   );

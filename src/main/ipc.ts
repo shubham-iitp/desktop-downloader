@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
-import type { Browser, CloseChoice, JobError, ProbeResult, Result, Settings } from '@shared/types';
+import { folderFor, type Browser, type CloseChoice, type JobError, type ProbeResult, type Result, type Settings } from '@shared/types';
 import { AppError, type JobManager } from './jobs/JobManager';
 import type { SettingsStore } from './settings';
 import { settingsPatchSchema } from './settings';
@@ -14,6 +14,7 @@ import type { CaptureManager } from './capture/session';
 import { verifyBrowser } from './capture/browsers';
 import type { Engines } from './ytdlp/ytdlp';
 import { getDefaults, setDefaults } from './defaults';
+import type { TelegramService } from './telegram/service';
 
 export interface IpcDeps {
   jobs: JobManager;
@@ -21,6 +22,7 @@ export interface IpcDeps {
   daemon: Aria2Daemon;
   capture: CaptureManager;
   engines: Engines;
+  telegram: TelegramService;
   getWindow: () => BrowserWindow | undefined;
   onCloseChoice: (choice: CloseChoice) => void;
   onSettingsChanged: (prev: Settings, next: Settings) => void;
@@ -100,7 +102,7 @@ export function registerIpc(d: IpcDeps): void {
     wrap<ProbeResult>(async () => {
       const route = routeLink(url);
       const s = d.settings.get();
-      if (route === 'torrent') return d.jobs.probeTorrent(url.trim(), opts?.dir || s.dirTorrent);
+      if (route === 'torrent') return d.jobs.probeTorrent(url.trim(), opts?.dir || folderFor(s, 'torrent'));
       if (route === 'metalink') {
         const local = !/^[a-z]+:\/\//i.test(url);
         const name = path.basename(url.split(/[?#]/)[0]);
@@ -111,7 +113,7 @@ export function registerIpc(d: IpcDeps): void {
       if (route === 'http') {
         const res = await probeHttp(url, opts?.headers);
         if (!res.error && res.filename) {
-          const dir = opts?.dir || s.dirNormal;
+          const dir = opts?.dir || folderFor(s, 'normal');
           const target = path.join(dir, res.filename);
           res.exists = fs.existsSync(target) && !fs.existsSync(`${target}.aria2`);
         }
@@ -135,7 +137,7 @@ export function registerIpc(d: IpcDeps): void {
   handle('job:retry', z.tuple([id]), (i) => wrap(() => d.jobs.retry(i)));
   handle('job:cancel', z.tuple([id, z.boolean()]), (i, del) => wrap(() => d.jobs.cancel(i, del)));
   handle('job:setConnections', z.tuple([id, z.number().int().min(1).max(200)]), (i, n) => wrap(() => d.jobs.setConnections(i, n)));
-  handle('job:clearCompleted', z.tuple([z.enum(['torrent', 'normal', 'videos'])]), (tab) => wrap(() => d.jobs.clearCompleted(tab)));
+  handle('job:clearCompleted', z.tuple([z.enum(['torrent', 'normal', 'videos', 'telegram'])]), (tab) => wrap(() => d.jobs.clearCompleted(tab)));
   handle('job:list', null, () => d.jobs.list().map((j) => ({ ...j, options: { ...j.options, headers: undefined } })));
   handle('job:reveal', z.tuple([id]), (i) => {
     const job = d.jobs.list().find((j) => j.id === i);
@@ -214,6 +216,35 @@ export function registerIpc(d: IpcDeps): void {
   handle('capture:current', null, () => d.capture.current());
   handle('capture:clearData', null, () => d.capture.clearData());
   handle('engines:status', null, () => d.engines.status());
+
+  // ---- V3: Telegram
+  const tg = d.telegram;
+  handle('telegram:status', null, () => tg.status());
+  handle('telegram:loginQr', null, () => void tg.loginQr());
+  handle('telegram:loginPhone', z.tuple([z.string().min(5).max(32).regex(/^[+\d\s()-]+$/)]), (phone) => void tg.loginPhone(phone));
+  handle('telegram:resendCode', null, () => tg.resendCode());
+  handle('telegram:submitCode', z.tuple([z.string().min(1).max(16)]), (code) => tg.submitCode(code));
+  // The cloud password passes through once for sign-in and is never stored or logged.
+  handle('telegram:submitPassword', z.tuple([z.string().min(1).max(256)]), (pw) => tg.submitPassword(pw));
+  handle('telegram:cancelLogin', null, () => tg.cancelLogin());
+  handle('telegram:logout', null, () => tg.logout());
+  handle('telegram:chats', null, () => wrap(() => tg.listChats()));
+  handle('telegram:setDropGroup', z.tuple([z.string().min(3).max(64)]), (key) => wrap(async () => tg.setDropGroup(key)));
+  handle('telegram:fetch', z.tuple([z.number().min(1).max(720)]), (hours) => wrap(() => tg.fetch(hours)));
+  handle('telegram:closeFetch', z.tuple([z.string().uuid()]), (fid) => tg.closeFetch(fid));
+  handle(
+    'telegram:add',
+    z.tuple([
+      z
+        .object({
+          fetchId: z.string().uuid(),
+          picks: z.array(z.object({ itemId: z.string().max(80), quality: z.string().max(32).optional() }).strict()).max(2000),
+          dir: z.string().min(1).max(4096)
+        })
+        .strict()
+    ]),
+    (req) => wrap(() => tg.add(req))
+  );
   handle('engines:checkYtdlp', null, () => d.engines.checkNow());
 
   // ---- engine

@@ -13,17 +13,18 @@ The builds aren't code-signed yet, so Windows SmartScreen may warn: **More info 
 
 ## Features
 
-- **Three tabs.** Torrent (magnet links, `.torrent` files) and Normal (file links, Metalink) share aria2's parallel-download slots. Videos has its own 3 yt-dlp slots.
+- **Four tabs.** Torrent (magnet links, `.torrent` files) and Normal (file links, Metalink) share aria2's parallel-download slots. Videos has its own 3 yt-dlp slots, and Telegram its own 2.
+- **Telegram drop group (V3).** Sign in with your own Telegram account (QR code, or phone + code + cloud password) and pick a private group as a drop box. *Fetch* reads every message in it from the last 6 h, 24 h, 7 days or a custom range (all topics, at most 1,000 messages) and lists what can be downloaded: Telegram files, links, magnets and `.torrent` files, with a type filter. Telegram files download through GramJS into the Telegram tab, resuming from `.part` files and waiting out Telegram's rate limits; links, magnets and video pages go to the matching tab and engine. The app never sends, edits or deletes anything, and the session is encrypted with the OS keychain (`safeStorage`).
 - **Fetch videos (V2).** Paste a page link and pick a Chromium browser (Chrome, Edge, Brave, Chromium, Vivaldi, or one you add with *Browse…*). The page opens in that browser with an app-owned profile, and the app records media requests (HLS, DASH, video files) over the DevTools protocol while you browse. When you close the browser or click *End session*, *Videos found* opens and fills in as yt-dlp scans every page you visited. DRM-protected and unsupported items are left out. Tick videos and pick a quality for each (Best, 2160p–360p, Audio only M4A/MP3); two qualities of one video become two jobs. Captured files go to aria2 with the browser's headers; everything else goes through yt-dlp, which uses ffmpeg to merge streams or extract audio.
 - **Link check before adding.** Reads the file name, size and resume support. It also catches web pages (`NOT_A_FILE`, with *Download anyway*), 404s, sign-in walls (add cookie/Authorization headers, stored encrypted) and timeouts.
 - **Torrent file picker.** Torrents are added paused, their file list is read, and only the files you pick are downloaded.
 - **Fast, resumable downloads.** Files are split into up to 16 parts, and paused or unfinished downloads resume after a restart through aria2's session file and `.aria2` control files.
 - **Per-row controls.** Connections (or peers) stepper, pause/resume, open folder, remove, and retry plus *Copy details* on a failure. Network errors retry 3× automatically (5 s, 30 s, 2 min).
 - **Close button asks:** *Hide to tray* (downloads keep running), *Quit* (saves the session and stops aria2c) or *Cancel*. Tray Quit and Ctrl+Q / ⌘Q quit without asking.
-- **Settings.** General, Downloads & folders, Engines (aria2c, yt-dlp, ffmpeg, Deno; speed and upload limits, seeding, history), Video capture (default browser, added browsers, *Clear capture browser data*) and Appearance (Dark / Light / System theme, 10 fonts, compact density).
+- **Settings.** General, Downloads & folders (one folder per tab, or *Save everything to one folder*, which keeps the others for later), Engines (aria2c, yt-dlp, ffmpeg, Deno; speed and upload limits, seeding, history), Video capture (default browser, added browsers, *Clear capture browser data*), Telegram (account, log out, drop group, default range) and Appearance (Dark / Light / System theme, 10 fonts, compact density).
 - **Repair screen** if aria2c is missing, blocked by antivirus, or keeps crashing.
 
-The UI follows the *Final Version* (V1) and *V2* pages of the design: Montserrat, red primary, light and dark.
+The UI follows the *Final Version* (V1), *V2* and *V3* pages of the design: Montserrat, red primary, light and dark.
 
 ## Architecture
 
@@ -68,6 +69,15 @@ npm run dist             # installers via electron-builder (NSIS / DMG / AppImag
 ```
 
 `scripts/fetch-binaries.mts` pins the version and SHA-256 of aria2c, yt-dlp, ffmpeg/ffprobe and Deno per platform in `binaries.lock.json` (yt-dlp and Deno are also checked against their published checksums). It downloads only when the binary on disk doesn't match the pin, and refuses mismatches. aria2 publishes an official prebuilt for Windows only. For macOS and Linux, build aria2c statically in CI and add its hashes to the lock file. For local development on those platforms, `ARIA2C_PATH=/path/to/aria2c npm run dev` works in unpackaged builds only.
+
+Telegram needs the app's own API credentials, registered once at [my.telegram.org](https://my.telegram.org) (*API development tools*). Put them in `.env.local` (gitignored); the build embeds them:
+
+```
+MAIN_VITE_TELEGRAM_API_ID=1234567
+MAIN_VITE_TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
+```
+
+A build without them shows *Telegram isn't set up in this build* on the Telegram tab.
 
 Icons are generated with `node scripts/make-icons.mjs`.
 

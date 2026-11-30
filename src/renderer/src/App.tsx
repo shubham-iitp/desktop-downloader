@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
-import type { AppInfo, CaptureUpdate, EngineStatus, Job, JobUpdate, Settings, Tab } from '@shared/types';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import type { AppInfo, CaptureUpdate, EngineStatus, Job, JobUpdate, Settings, Tab, TelegramFetchUpdate, TelegramStatus } from '@shared/types';
 import { tabOf } from '@shared/types';
 import { useResolvedTheme } from './hooks';
 import { TitleBar } from './components/TitleBar';
@@ -14,6 +14,8 @@ import { RemoveDialog } from './components/RemoveDialog';
 import { VideosPanel } from './components/VideosPanel';
 import { VideosPopup } from './components/VideosPopup';
 import { FirstRunDialog, FirstRunToast } from './components/FirstRun';
+import { TelegramPanel } from './components/TelegramPanel';
+import { TelegramPopup } from './components/TelegramPopup';
 
 type View = 'main' | 'settings';
 
@@ -45,6 +47,26 @@ export function App() {
     const r = await window.dl.setDefaults({ magnet: true, torrent });
     setFrResult((x) => ({ ...x, torrent: r.torrent, blocked: r.blocked }));
     setFirstRun('done');
+  }, []);
+  // V3: Telegram sign-in state, the open Fetch popup, and the last "Added N" line.
+  const [tg, setTg] = useState<TelegramStatus | null>(null);
+  const [tgFetch, setTgFetch] = useState<TelegramFetchUpdate | null>(null);
+  const tgFetchId = useRef('');
+  const [tgFetching, setTgFetching] = useState(false);
+  const [tgAdded, setTgAdded] = useState('');
+  const startTgFetch = useCallback(async (hours: number) => {
+    setTgFetching(true);
+    setTgAdded('');
+    const r = await window.dl.tgFetch(hours);
+    setTgFetching(false);
+    if (!r.ok) return null;
+    tgFetchId.current = r.value;
+    return r.value;
+  }, []);
+  const closeTgFetch = useCallback(() => {
+    if (tgFetchId.current) void window.dl.tgCloseFetch(tgFetchId.current);
+    tgFetchId.current = '';
+    setTgFetch(null);
   }, []);
   const [videoLink, setVideoLink] = useState('');
   const [videoBrowser, setVideoBrowser] = useState('');
@@ -83,6 +105,11 @@ export function App() {
       setFirstRun('ask');
     });
     const offCapture = window.dl.onCapture(setCapture);
+    void window.dl.tgStatus().then(setTg);
+    const offTg = window.dl.onTgStatus(setTg);
+    const offTgFetch = window.dl.onTgFetch((u) => {
+      if (u.fetchId && u.fetchId === tgFetchId.current) setTgFetch(u);
+    });
     void window.dl.takePendingLink().then((link) => link && receiveLink(link));
     const offLink = window.dl.onOpenLink(receiveLink);
     const offCmd = window.dl.onCommand((c) => {
@@ -98,6 +125,8 @@ export function App() {
       offUpdate();
       offEngine();
       offCapture();
+      offTg();
+      offTgFetch();
       offCmd();
       offLink();
     };
@@ -153,22 +182,29 @@ export function App() {
     let videos = 0;
     let videoActive = 0;
     let videoQueued = 0;
+    let telegram = 0;
+    let tgActive = 0;
+    let tgQueued = 0;
     for (const j of list) {
       const t = tabOf(j.kind);
       if (t === 'torrent') torrent++;
       else if (t === 'videos') videos++;
+      else if (t === 'telegram') telegram++;
       else normal++;
-      // yt-dlp has its own 3 slots; everything else shares aria2's.
+      // yt-dlp has its own 3 slots and Telegram its own 2; everything else shares aria2's.
       const busy = j.status === 'active' || j.status === 'postprocessing';
       if (j.engine === 'ytdlp') {
         if (busy) videoActive++;
         if (j.status === 'queued') videoQueued++;
+      } else if (j.engine === 'telegram') {
+        if (busy) tgActive++;
+        if (j.status === 'queued') tgQueued++;
       } else {
         if (busy) active++;
         if (j.status === 'queued') queued++;
       }
     }
-    return { active, queued, torrent, normal, videos, videoActive, videoQueued };
+    return { active, queued, torrent, normal, videos, videoActive, videoQueued, telegram, tgActive, tgQueued };
   }, [list]);
 
   if (!settings || !info) return <div className={`app theme-${theme}`} />;
@@ -190,6 +226,11 @@ export function App() {
           theme={theme}
           onBack={() => setView('main')}
           version={info.version}
+          tg={tg}
+          onOpenTelegram={() => {
+            setView('main');
+            setTab('telegram');
+          }}
         />
       ) : showRepair ? (
         <RepairView
@@ -223,7 +264,19 @@ export function App() {
                 <LegalNotice />
                 <Queue tab={tab} jobs={list} density={settings.density} onRemove={(j) => setRemoveId(j.id)} onFetchAgain={fetchAgain} />
               </div>
-              {tab === 'videos' ? (
+              {tab === 'telegram' ? (
+                <TelegramPanel
+                  settings={settings}
+                  status={tg}
+                  onFetch={startTgFetch}
+                  fetching={tgFetching}
+                  lastAdded={tgAdded}
+                  onAccount={() => {
+                    setSection('telegram');
+                    setView('settings');
+                  }}
+                />
+              ) : tab === 'videos' ? (
                 <VideosPanel
                   settings={settings}
                   capture={capture}
@@ -259,6 +312,16 @@ export function App() {
           onAdded={() => setTab('videos')}
         />
       )}
+      {tgFetch && view === 'main' && (
+        <TelegramPopup
+          key={tgFetch.fetchId}
+          update={tgFetch}
+          groupName={tg?.dropGroup?.name ?? 'your drop group'}
+          settings={settings}
+          onClose={closeTgFetch}
+          onAdded={setTgAdded}
+        />
+      )}
       {firstRun === 'ask' && <FirstRunDialog torrentSupported={frResult.torrentSupported} onAnswer={(y, t) => void answerFirstRun(y, t)} />}
       {firstRun === 'done' && view === 'main' && (
         <FirstRunToast
@@ -275,8 +338,8 @@ export function App() {
       {removeId && jobs.get(removeId) && <RemoveDialog job={jobs.get(removeId)!} onClose={closeRemove} />}
       {closeOpen && (
         <CloseDialog
-          active={counts.active + counts.videoActive}
-          queued={counts.queued + counts.videoQueued}
+          active={counts.active + counts.videoActive + counts.tgActive}
+          queued={counts.queued + counts.videoQueued + counts.tgQueued}
           onChoice={(c) => {
             setCloseOpen(false);
             void window.dl.closeChoice(c);

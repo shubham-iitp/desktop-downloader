@@ -60,7 +60,7 @@ export function RemoveDialog({ job: j, onClose }: Props) {
       : 'stops it. Nothing has been saved yet.';
   const deleteText = done
     ? `also moves the ${noun} to the Recycle Bin${torrent ? ', including any unselected files the torrent created' : ''}.`
-    : `also moves what was downloaded so far, and its ${j.engine === 'ytdlp' ? '.part files' : '.aria2 resume file'}, to the Recycle Bin${torrent ? ', including any unselected files the torrent created' : ''}.`;
+    : `also moves what was downloaded so far, and its ${j.engine === 'ytdlp' ? '.part files' : j.engine === 'telegram' ? '.part file' : '.aria2 resume file'}, to the Recycle Bin${torrent ? ', including any unselected files the torrent created' : ''}.`;
   const tone = done ? 'var(--ok)' : 'var(--run)';
 
   const act = async (deleteFiles: boolean) => {
@@ -128,12 +128,15 @@ export function RemoveDialog({ job: j, onClose }: Props) {
           <div>
             <b style={{ color: 'var(--text)' }}>Remove from list</b> {keepText}
           </div>
-          <div>
-            <b style={{ color: 'var(--text)' }}>{deleteLabel}</b> {deleteText}
-          </div>
+          {/* A skipped job wrote nothing: the file on disk was already there, so there's nothing to delete. */}
+          {!j.skipped && (
+            <div>
+              <b style={{ color: 'var(--text)' }}>{deleteLabel}</b> {deleteText}
+            </div>
+          )}
         </div>
         {/* Two equal full-width actions (Final Version). Esc and the × above cancel. */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, paddingTop: 4 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${j.skipped ? 1 : 2}, minmax(0, 1fr))`, gap: 12, paddingTop: 4 }}>
           <button
             className="btn"
             disabled={busy}
@@ -142,6 +145,7 @@ export function RemoveDialog({ job: j, onClose }: Props) {
           >
             Remove from list
           </button>
+          {!j.skipped && (
           <button
             disabled={busy}
             onClick={() => void act(true)}
@@ -159,6 +163,7 @@ export function RemoveDialog({ job: j, onClose }: Props) {
           >
             {deleteLabel}
           </button>
+          )}
         </div>
       </div>
     </div>

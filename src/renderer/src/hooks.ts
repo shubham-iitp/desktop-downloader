@@ -39,6 +39,7 @@ export function useDismiss<T extends HTMLElement>(open: boolean, close: () => vo
 export function useTick(ms: number) {
   const [, set] = useState(0);
   useEffect(() => {
+    if (ms <= 0) return; // 0 = off
     const t = setInterval(() => set((n) => n + 1), ms);
     return () => clearInterval(t);
   }, [ms]);

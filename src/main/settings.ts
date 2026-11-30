@@ -15,6 +15,8 @@ export const settingsSchema = z.object({
   dirNormal: z.string().min(1).max(4096),
   dirTorrent: z.string().min(1).max(4096),
   dirVideos: z.string().min(1).max(4096),
+  dirTelegram: z.string().min(1).max(4096),
+  oneFolder: z.boolean(),
   connectionsPerFile: z.number().int().min(1).max(16),
   peersPerTorrent: z.number().int().min(5).max(200),
   ifExists: z.enum(['rename', 'overwrite', 'skip', 'ask']),
@@ -30,12 +32,22 @@ export const settingsSchema = z.object({
   captureBrowser: z.string().max(64),
   customBrowsers: z
     .array(z.object({ id: z.string().max(64), name: z.string().max(200), path: z.string().min(1).max(4096) }).strict())
-    .max(20)
+    .max(20),
+  telegramDropGroup: z
+    .object({
+      peer: z.object({ kind: z.enum(['channel', 'chat']), id: z.string().regex(/^-?\d{1,20}$/), accessHash: z.string().regex(/^-?\d{1,20}$/).optional() }).strict(),
+      name: z.string().max(300),
+      sub: z.string().max(300)
+    })
+    .strict()
+    .nullable(),
+  telegramDefaultRange: z.union([z.literal(6), z.literal(24), z.literal(168)])
 });
 
 // customBrowsers are executables the app launches: only capture:addBrowser (after its Chromium
 // check) and capture:removeBrowser change them, never a settings patch from the renderer.
-export const settingsPatchSchema = settingsSchema.omit({ customBrowsers: true }).partial().strict();
+// The Telegram drop group is set by telegram:setDropGroup, from the main process's own chat list.
+export const settingsPatchSchema = settingsSchema.omit({ customBrowsers: true, telegramDropGroup: true }).partial().strict();
 
 export function defaultSettings(): Settings {
   const downloads = app.getPath('downloads');
@@ -47,6 +59,8 @@ export function defaultSettings(): Settings {
     dirNormal: downloads,
     dirTorrent: path.join(downloads, 'Torrents'),
     dirVideos: path.join(downloads, 'Videos'),
+    dirTelegram: path.join(downloads, 'Telegram'),
+    oneFolder: false,
     connectionsPerFile: 8,
     peersPerTorrent: 55,
     ifExists: 'rename',
@@ -61,7 +75,9 @@ export function defaultSettings(): Settings {
     font: 'Montserrat',
     density: 'comfortable',
     captureBrowser: '',
-    customBrowsers: []
+    customBrowsers: [],
+    telegramDropGroup: null,
+    telegramDefaultRange: 24
   };
 }
 

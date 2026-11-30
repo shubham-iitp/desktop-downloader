@@ -3,6 +3,7 @@ import type { Density, Job, Tab } from '@shared/types';
 import { tabOf } from '@shared/types';
 import { formatBytes, formatEta, formatSpeed } from '@shared/limits';
 import { Folder, PauseIcon, Play, Close, Retry, Trash } from '../icons';
+import { useTick } from '../hooks';
 
 interface Props {
   tab: Tab;
@@ -16,12 +17,15 @@ interface Props {
 /** The queue for one tab. Runs top to bottom. */
 export function Queue({ tab, jobs, density, onRemove, onFetchAgain }: Props) {
   const videos = tab === 'videos';
+  const tgTab = tab === 'telegram';
   let rows = jobs.filter((j) => tabOf(j.kind) === tab);
   // Captured links expire within hours, so unfinished captured jobs sit (and run) at the top.
   if (videos) rows = [...rows.filter(capturedFirst), ...rows.filter((j) => !capturedFirst(j))];
   const done = rows.filter((j) => j.status === 'completed').length;
-  // Queue positions: aria2's slots are shared by the Torrent and Normal tabs; yt-dlp has its own 3.
-  const queuedOrder = (videos ? rows.filter((j) => j.engine === 'ytdlp') : jobs.filter((j) => j.engine !== 'ytdlp'))
+  // Queue positions: aria2's slots are shared by the Torrent and Normal tabs; yt-dlp has its own 3, Telegram its own 2.
+  const queuedOrder = (
+    videos ? rows.filter((j) => j.engine === 'ytdlp') : tgTab ? rows.filter((j) => j.engine === 'telegram') : jobs.filter((j) => j.engine !== 'ytdlp' && j.engine !== 'telegram')
+  )
     .filter((j) => j.status === 'queued')
     .map((j) => j.id);
 
@@ -49,7 +53,11 @@ export function Queue({ tab, jobs, density, onRemove, onFetchAgain }: Props) {
           className="muted"
           style={{ padding: '48px 24px', textAlign: 'center', border: '1px dashed var(--line)', borderRadius: 12 }}
         >
-          {videos ? 'Nothing here yet. Fetch videos from a page on the right to start.' : 'Nothing here yet. Paste a link on the right to start.'}
+          {videos
+            ? 'Nothing here yet. Fetch videos from a page on the right to start.'
+            : tgTab
+              ? 'Nothing from Telegram yet. Fetch your drop group to start.'
+              : 'Nothing here yet. Paste a link on the right to start.'}
         </div>
       )}
       {rows.map((j) => (
@@ -95,15 +103,25 @@ function JobRow({
   const [copied, setCopied] = useState(false);
   const torrent = j.kind === 'torrent';
   const ytdlp = j.engine === 'ytdlp';
+  const tg = j.engine === 'telegram';
   const expired = j.status === 'error' && j.error?.code === 'LINK_EXPIRED' && !/fetching/i.test(j.error.message);
   const st = j.status;
-  const col = STATUS_COLOR[st];
+  // Telegram's FLOOD_WAIT: count the seconds down on the row.
+  useTick(j.waitUntil ? 1000 : 0);
+  const waitLeft = j.waitUntil && st === 'active' ? Math.max(0, Math.ceil((j.waitUntil - Date.now()) / 1000)) : 0;
+  const signedOut = tg && st === 'paused' && !!j.signedOut;
+  const col = j.skipped ? 'var(--muted)' : waitLeft ? 'var(--warn)' : STATUS_COLOR[st];
   const known = j.totalBytes != null && j.totalBytes > 0;
   const pct = known ? Math.min(100, Math.floor((j.doneBytes / j.totalBytes!) * 100)) : st === 'completed' ? 100 : 0;
   const seeding = st === 'completed' && j.uploadSpeed > 0;
 
-  const label =
-    st === 'queued'
+  const label = j.skipped
+    ? 'Skipped'
+    : waitLeft
+      ? 'Waiting'
+      : signedOut
+        ? 'Signed out'
+        : st === 'queued'
       ? `Queued · #${queuePos || 1}`
       : st === 'active'
         ? 'Downloading'
@@ -120,8 +138,13 @@ function JobRow({
               : st;
 
   const progress = known ? `${pct}%` : formatBytes(j.doneBytes);
-  const detail =
-    st === 'active'
+  const detail = j.skipped
+    ? 'Skipped: file already exists · nothing was downloaded'
+    : waitLeft
+      ? `${progress} · Telegram asked us to wait ${waitLeft} s · resumes automatically`
+      : signedOut
+        ? `${progress} · Sign in again to continue`
+        : st === 'active'
       ? [
           progress,
           j.speed ? formatSpeed(j.speed) : torrent ? (known ? 'Connecting to peers…' : 'Fetching metadata…') : 'Connecting…',
@@ -148,7 +171,9 @@ function JobRow({
 
   const meta = [
     known ? formatBytes(j.totalBytes) : st === 'completed' ? formatBytes(j.doneBytes) : 'Size unknown',
-    j.kind === 'media'
+    tg
+      ? 'Telegram'
+      : j.kind === 'media'
       ? [j.host, j.media?.source === 'captured' ? 'captured' : '', ytdlp ? 'yt-dlp' : 'aria2c'].filter(Boolean).join(' · ')
       : !torrent
         ? [j.host, j.kind === 'metalink' ? 'Metalink' : j.resumable ? 'Resumable' : 'No resume'].filter(Boolean).join(' · ')
@@ -161,7 +186,7 @@ function JobRow({
   const lo = torrent ? 5 : 1;
   const hi = torrent ? 200 : j.resumable ? 16 : 1;
   const step = torrent ? 5 : 1;
-  const canPause = st === 'active' || st === 'queued' || st === 'paused';
+  const canPause = (st === 'active' || st === 'queued' || st === 'paused') && !signedOut;
 
   const copy = () => {
     void navigator.clipboard.writeText(`${j.title}: ${j.error?.message ?? ''}\n${j.url}\n${j.error?.detail ?? ''}`).catch(() => {});
@@ -195,12 +220,12 @@ function JobRow({
         </span>
       </div>
       <div className={`bar${st === 'active' && !known ? ' indeterminate' : ''}`}>
-        <div style={{ width: `${st === 'postprocessing' ? 100 : pct}%`, background: col, opacity: st === 'postprocessing' ? 0.55 : undefined }} />
+        <div style={{ width: `${st === 'postprocessing' ? 100 : j.skipped ? 0 : pct}%`, background: col, opacity: st === 'postprocessing' ? 0.55 : undefined }} />
       </div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 12, color: st === 'error' ? 'var(--err)' : 'var(--muted)' }}>{detail}</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {st !== 'completed' && !ytdlp && (
+          {st !== 'completed' && !ytdlp && !tg && (
             <>
               <span className="muted" style={{ fontSize: 12 }}>
                 {torrent ? 'Max peers' : 'Connections'}

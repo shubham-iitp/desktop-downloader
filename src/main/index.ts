@@ -13,6 +13,7 @@ import { fetchTorrentFile } from './probe';
 import { CaptureManager } from './capture/session';
 import { Engines, scanPage } from './ytdlp/ytdlp';
 import { clearInstallerAsk, installerAsks, noMagnetHandler, setDefaults } from './defaults';
+import { TelegramService } from './telegram/service';
 import fs from 'node:fs';
 
 // Development only: a separate profile (queue, settings, session) so a dev run never
@@ -100,6 +101,18 @@ jobs.setMediaServices({
   },
   cookieInUse: (f) => capture.cookieInUse(f)
 });
+// V3: Telegram (the user's own account). Telegram files download through the signed-in client.
+const telegram = new TelegramService(db, settings, {
+  add: (req) => jobs.add(req),
+  addMedia: (item, quality) => jobs.addMedia(item, quality),
+  addTelegram: (file, dir) => jobs.addTelegram(file, dir),
+  allowLocal: (file) => jobs.allowedLocal.add(file),
+  telegramSignedOut: () => void jobs.telegramSignedOut(),
+  telegramSignedIn: () => jobs.telegramSignedIn()
+}, app.getPath('userData'));
+jobs.setTelegram(telegram, () => telegram.sessionEnded());
+telegram.on('status', (s) => send('telegram:status', s));
+telegram.on('fetch', (u) => send('telegram:fetch', u));
 let lastPhase = '';
 capture.on('update', (u: { phase: string } | null) => {
   send('capture:update', u);
@@ -292,6 +305,7 @@ registerIpc({
   daemon,
   capture,
   engines,
+  telegram,
   getWindow: () => win,
   onCloseChoice,
   onSettingsChanged,
@@ -357,10 +371,12 @@ app.on('before-quit', (e) => {
       const t0 = Date.now();
       await capture.shutdown();
       const t1 = Date.now();
+      // Telegram downloads stop first (their .part files stay); then the client disconnects.
       // Anything still downloading? aria2c's graceful stop (~4 s) writes their resume files;
       // with nothing running the session is saved and aria2c is stopped straight away.
       const busy = jobs.counts();
       await jobs.shutdown();
+      await telegram.shutdown();
       const t2 = Date.now();
       await daemon.stop(busy.active + busy.queued === 0);
       log.info(`timing: quit capture ${t1 - t0} ms, jobs ${t2 - t1} ms, engine ${Date.now() - t2} ms`);
@@ -407,6 +423,11 @@ app.whenReady().then(async () => {
   })().catch((e) => log.warn('first-run check failed', e));
   jobs.load();
   jobs.startMedia(); // video jobs don't wait for aria2
+  // Telegram: reconnect a saved session in the background, then its queued jobs start.
+  void telegram.checkSession().then(() => {
+    if (!telegram.signedIn()) void jobs.telegramSignedOut(); // queued Telegram jobs show "Sign in again"
+    else jobs.startTelegram();
+  });
   tray.create();
   createWindow();
   engines.maybeAutoUpdate();
