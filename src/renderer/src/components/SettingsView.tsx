@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { FONTS, type Browser, type DefaultsState, type EngineInfo, type EngineStatus, type EnginesStatus, type FontName, type Settings, type TelegramStatus } from '@shared/types';
+import { FONTS, type Browser, type DefaultsState, type EngineInfo, type EngineStatus, type EnginesStatus, type FontName, type Settings, type TelegramStatus, type UpdateStatus } from '@shared/types';
 import { ChevronLeft } from '../icons';
 import { useTick } from '../hooks';
 import { TitleBar } from './TitleBar';
 import { Dropdown, SpeedSlider, Stepper, Switch } from './controls';
+import { UpdatesSection } from './UpdatesSection';
 
-export type SettingsSection = 'general' | 'downloads' | 'engine' | 'capture' | 'telegram' | 'appearance';
+export type SettingsSection = 'general' | 'downloads' | 'engine' | 'capture' | 'telegram' | 'appearance' | 'updates';
 
 const LABELS: Record<SettingsSection, string> = {
   general: 'General',
@@ -13,7 +14,8 @@ const LABELS: Record<SettingsSection, string> = {
   engine: 'Engines',
   capture: 'Video capture',
   telegram: 'Telegram',
-  appearance: 'Appearance'
+  appearance: 'Appearance',
+  updates: 'Updates'
 };
 const INTROS: Record<SettingsSection, string> = {
   general: 'How Downloader starts and tells you what happened. While something is downloading, closing the window asks whether to hide to the tray or quit; otherwise it quits.',
@@ -21,7 +23,8 @@ const INTROS: Record<SettingsSection, string> = {
   engine: 'aria2c handles file links and torrents. yt-dlp, with ffmpeg and Deno, handles videos. All of them ship with the app.',
   capture: 'Fetch videos opens pages in a browser the app watches. Choose which browser, and manage what it remembers.',
   telegram: 'Your Telegram account and the drop group the Telegram tab reads.',
-  appearance: 'How Downloader looks.'
+  appearance: 'How Downloader looks.',
+  updates: 'Keep Downloader current. Nothing installs until you choose to restart, or quit the app.'
 };
 
 interface Props {
@@ -34,12 +37,15 @@ interface Props {
   theme: 'light' | 'dark';
   onBack: () => void;
   version: string;
+  upd: UpdateStatus | null;
+  /** Downloads running right now (the Restart now warning). */
+  runningDownloads: number;
   tg: TelegramStatus | null;
   /** Back to the main window on the Telegram tab (to connect, or to change the drop group). */
   onOpenTelegram: () => void;
 }
 
-export function SettingsView({ settings: s, update, section, setSection, engine, isMac, onBack, version, tg, onOpenTelegram }: Props) {
+export function SettingsView({ settings: s, update, section, setSection, engine, isMac, onBack, version, upd, runningDownloads, tg, onOpenTelegram }: Props) {
   // Only the settings scroll; the section list stays put. Each section opens at its top.
   const pane = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -93,6 +99,7 @@ export function SettingsView({ settings: s, update, section, setSection, engine,
             {section === 'capture' && <Capture s={s} update={update} />}
             {section === 'telegram' && <TelegramSettings s={s} update={update} tg={tg} onOpenTelegram={onOpenTelegram} />}
             {section === 'appearance' && <Appearance s={s} update={update} />}
+            {section === 'updates' && <UpdatesSection s={s} update={update} upd={upd} engine={engine} running={runningDownloads} />}
           </main>
         </div>
       </div>

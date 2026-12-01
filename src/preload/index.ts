@@ -72,7 +72,14 @@ const api: DownloaderApi = {
   tgCloseFetch: (id) => ipcRenderer.invoke('telegram:closeFetch', id),
   tgAdd: (req) => ipcRenderer.invoke('telegram:add', req),
   onTgStatus: on('telegram:status'),
-  onTgFetch: on('telegram:fetch')
+  onTgFetch: on('telegram:fetch'),
+  updatesStatus: () => ipcRenderer.invoke('updates:get'),
+  updatesCheck: () => ipcRenderer.invoke('updates:check'),
+  updatesDownload: () => ipcRenderer.invoke('updates:download'),
+  updatesCancel: () => ipcRenderer.invoke('updates:cancel'),
+  updatesLater: () => ipcRenderer.invoke('updates:later'),
+  updatesRestart: () => ipcRenderer.invoke('updates:restart'),
+  onUpdates: on('updates:status')
 };
 
 contextBridge.exposeInMainWorld('dl', api);

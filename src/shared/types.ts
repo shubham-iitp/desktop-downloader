@@ -420,6 +420,67 @@ export interface Settings {
   telegramDropGroup: TelegramDropGroup | null;
   /** Hours the Telegram tab's range starts at: 6, 24 or 168. */
   telegramDefaultRange: number;
+  // Updates
+  /** A new version downloads in the background once found (it installs only on restart or quit). */
+  autoDownloadUpdates: boolean;
+  /** Check on launch, and once a day while the app is open. */
+  checkUpdatesOnLaunch: boolean;
+}
+
+// ---------------------------------------------------------------- V4: app updates
+
+/**
+ * Settings › Updates. `ready` is drawn as the "downloads running" variant while jobs are active.
+ * `later` (Not now) lasts until the next launch; nothing about it is stored.
+ */
+export type UpdateState =
+  | 'idle'
+  | 'checking'
+  | 'upToDate'
+  | 'failed'
+  | 'available'
+  | 'later'
+  | 'downloading'
+  | 'downloadFailed'
+  | 'ready'
+  | 'readyLater'
+  | 'restarting'
+  | 'updated';
+
+export interface UpdateProgress {
+  percent: number;
+  transferred: number;
+  total: number;
+  bytesPerSecond: number;
+}
+
+export interface UpdateStatus {
+  state: UpdateState;
+  /** The running version, e.g. '0.4.0'. */
+  currentVersion: string;
+  newVersion?: string;
+  /** Plain-text bullets of the release's "New in X" list. */
+  releaseNotes?: string[];
+  /** ISO date. */
+  releaseDate?: string;
+  sizeBytes?: number;
+  /** While downloading; kept in downloadFailed to show where it stopped. */
+  progress?: UpdateProgress;
+  /** Last successful check, ISO time. */
+  lastChecked?: string;
+  /** A specific message for `failed` (install didn't happen, not the installed app). Absent = couldn't reach the server. */
+  error?: string;
+  /**
+   * This build can download and install updates itself. False for the portable exe and Linux .deb:
+   * they only learn about a new version and link to the website.
+   */
+  canInstall: boolean;
+  /** The app just reopened after Restart now: open Settings › Updates to show the result. */
+  showOnLaunch?: boolean;
+  /** Latest release page ("Download from the website instead"). */
+  websiteUrl: string;
+  /** This version's release page (the footer's Release notes link). */
+  releaseUrl: string;
 }
 
 export type EngineState = 'starting' | 'running' | 'restarting' | 'missing' | 'crashed';

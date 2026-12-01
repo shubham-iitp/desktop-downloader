@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import type { AppInfo, CaptureUpdate, EngineStatus, Job, JobUpdate, Settings, Tab, TelegramFetchUpdate, TelegramStatus } from '@shared/types';
+import type { AppInfo, CaptureUpdate, EngineStatus, Job, JobUpdate, Settings, Tab, TelegramFetchUpdate, TelegramStatus, UpdateStatus } from '@shared/types';
 import { tabOf } from '@shared/types';
 import { useResolvedTheme } from './hooks';
 import { TitleBar } from './components/TitleBar';
@@ -24,6 +24,7 @@ export function App() {
   const [jobs, setJobs] = useState<Map<string, Job>>(new Map());
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const [upd, setUpd] = useState<UpdateStatus | null>(null);
   const [view, setView] = useState<View>('main');
   const [section, setSection] = useState<SettingsSection>('general');
   const [tab, setTab] = useState<Tab>('torrent');
@@ -86,6 +87,15 @@ export function App() {
     void window.dl.list().then((list) => setJobs(new Map(list.map((j) => [j.id, j]))));
     void window.dl.engineStatus().then(setEngine);
     void window.dl.appInfo().then(setInfo);
+    void window.dl.updatesStatus().then((u) => {
+      setUpd(u);
+      // Reopened by Restart now: show how the update went.
+      if (u.showOnLaunch) {
+        setSection('updates');
+        setView('settings');
+      }
+    });
+    const offUpd = window.dl.onUpdates(setUpd);
     const offUpdate = window.dl.onUpdate((updates: JobUpdate[]) =>
       setJobs((prev) => {
         const next = new Map(prev);
@@ -129,6 +139,7 @@ export function App() {
       offTgFetch();
       offCmd();
       offLink();
+      offUpd();
     };
   }, [receiveLink]);
 
@@ -226,6 +237,8 @@ export function App() {
           theme={theme}
           onBack={() => setView('main')}
           version={info.version}
+          upd={upd}
+          runningDownloads={counts.active + counts.videoActive + counts.tgActive}
           tg={tg}
           onOpenTelegram={() => {
             setView('main');

@@ -14,6 +14,7 @@ import { CaptureManager } from './capture/session';
 import { Engines, scanPage } from './ytdlp/ytdlp';
 import { clearInstallerAsk, installerAsks, noMagnetHandler, setDefaults } from './defaults';
 import { TelegramService } from './telegram/service';
+import { Updates } from './updates';
 import fs from 'node:fs';
 
 // Development only: a separate profile (queue, settings, session) so a dev run never
@@ -119,6 +120,12 @@ capture.on('update', (u: { phase: string } | null) => {
   // Session ended (window closed or End session): bring Downloader forward for "Videos found".
   if (u && u.phase === 'scanning' && lastPhase === 'browsing') showWindow();
   lastPhase = u?.phase ?? '';
+});
+
+// V4: app updates (Settings › Updates).
+const updates = new Updates(db, settings, (s) => send('updates:status', s), {
+  liveJobIds: () => jobs.liveIds(),
+  quit: () => app.quit()
 });
 
 const tray = new AppTray({
@@ -249,6 +256,7 @@ function onSettingsChanged(prev: Settings, next: Settings) {
   void jobs.applySettings(prev, next);
   if (prev.startOnLogin !== next.startOnLogin) applyLoginItem(next.startOnLogin);
   if (prev.theme !== next.theme) nativeTheme.themeSource = next.theme;
+  updates.applySettings(prev, next);
 }
 
 function applyLoginItem(on: boolean) {
@@ -309,6 +317,7 @@ registerIpc({
   capture,
   engines,
   telegram,
+  updates,
   getWindow: () => win,
   onCloseChoice,
   onSettingsChanged,
@@ -366,8 +375,9 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   if (shuttingDown) return;
   shuttingDown = true;
-  // Gone from the screen at once; the cleanup below finishes out of sight.
-  for (const w of BrowserWindow.getAllWindows()) w.hide();
+  // Gone from the screen at once; the cleanup below finishes out of sight. Restart now keeps
+  // the window up on "Restarting…" until the installer takes over.
+  if (!updates.restarting) for (const w of BrowserWindow.getAllWindows()) w.hide();
   tray.destroy();
   void (async () => {
     try {
@@ -393,7 +403,9 @@ app.on('before-quit', (e) => {
       const args = process.argv.slice(1).filter((a) => a !== '--hidden' && !/^magnet:/i.test(a) && !/\.torrent$/i.test(a));
       app.relaunch({ args: pendingLinkOnRelaunch ? [...args, pendingLinkOnRelaunch] : args });
     }
-    app.quit();
+    // Restart now: every engine has stopped, so the installer can replace aria2c and the rest.
+    // quitAndInstall quits the app itself; a normal quit installs a downloaded update on the way out.
+    if (!updates.installNow()) app.quit();
   })();
 });
 
@@ -424,7 +436,8 @@ app.whenReady().then(async () => {
       askDefaults = true; // development: show the first-launch dialog (it registers nothing)
     }
   })().catch((e) => log.warn('first-run check failed', e));
-  jobs.load();
+  // After Restart now installed an update, the jobs that were running resume whatever the settings say.
+  jobs.load(updates.takeLaunchState());
   jobs.startMedia(); // video jobs don't wait for aria2
   // Telegram: reconnect a saved session in the background, then its queued jobs start.
   void telegram.checkSession().then(() => {
@@ -437,14 +450,5 @@ app.whenReady().then(async () => {
   log.info(`timing: window created ${ms()}`);
   await daemon.start();
   log.info(`timing: engine started ${ms()}`);
-
-  // Auto-update works for the installed (NSIS) build only, not the portable exe.
-  if (app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE) {
-    try {
-      const { autoUpdater } = await import('electron-updater');
-      void autoUpdater.checkForUpdatesAndNotify();
-    } catch (e) {
-      log.warn('auto-update unavailable', e);
-    }
-  }
+  updates.start();
 });

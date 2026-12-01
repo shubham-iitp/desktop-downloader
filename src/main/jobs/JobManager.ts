@@ -121,6 +121,8 @@ export class JobManager extends EventEmitter {
   /** Local .torrent / .metalink paths the user picked through a native dialog. */
   readonly allowedLocal = new Set<string>();
   private firstAttach = true;
+  /** Jobs that were running when Restart now installed an update: they resume whatever resumeOnLaunch says. */
+  private resumeAfterUpdate = new Set<string>();
   private media: MediaRunner;
   private services?: MediaServices;
   private tg?: TelegramRunner;
@@ -305,11 +307,13 @@ export class JobManager extends EventEmitter {
 
   // ---------------------------------------------------------------- lifecycle
 
-  load(): void {
+  load(resumeAfterUpdate: string[] = []): void {
+    this.resumeAfterUpdate = new Set(resumeAfterUpdate);
     for (const job of this.db.loadJobs()) {
       if (job.status === 'probing') continue;
       if (job.status === 'active' || job.status === 'postprocessing') job.status = 'queued'; // until reconciled / re-run
-      if (offAria2(job) && job.status === 'queued' && !this.settings.get().resumeOnLaunch) job.status = 'paused';
+      const hold = !this.settings.get().resumeOnLaunch && !this.resumeAfterUpdate.has(job.id);
+      if (offAria2(job) && job.status === 'queued' && hold) job.status = 'paused';
       job.waitUntil = undefined;
       job.postNote = undefined;
       job.speed = 0;
@@ -331,6 +335,7 @@ export class JobManager extends EventEmitter {
       log.error('reconcile failed', e);
     }
     this.firstAttach = false;
+    this.resumeAfterUpdate.clear();
     this.ensurePolling();
   }
 
@@ -375,6 +380,13 @@ export class JobManager extends EventEmitter {
 
   list(): Job[] {
     return [...this.jobs.values()].sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /** Jobs downloading or waiting to (what Restart now resumes after the update). */
+  liveIds(): string[] {
+    return this.list()
+      .filter((j) => running(j.status) || j.status === 'queued')
+      .map((j) => j.id);
   }
 
   counts(): { active: number; queued: number } {
@@ -969,7 +981,7 @@ export class JobManager extends EventEmitter {
         }
         continue;
       }
-      if (holdAll && job.status !== 'paused') this.setStatus(job, 'paused');
+      if (holdAll && job.status !== 'paused' && !this.resumeAfterUpdate.has(job.id)) this.setStatus(job, 'paused');
       if (s && (s.status === 'active' || s.status === 'waiting' || s.status === 'paused')) {
         claimed.add(s.gid);
         this.byGid.set(s.gid, job.id);

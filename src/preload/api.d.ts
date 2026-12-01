@@ -18,7 +18,8 @@ import type {
   TelegramAddRequest,
   TelegramChat,
   TelegramFetchUpdate,
-  TelegramStatus
+  TelegramStatus,
+  UpdateStatus
 } from '../shared/types';
 
 /** The typed API the preload exposes to the renderer as `window.dl`. */
@@ -97,6 +98,18 @@ export interface DownloaderApi {
   tgAdd(req: TelegramAddRequest): Promise<Result<{ added: Partial<Record<Tab, number>>; failures: string[] }>>;
   onTgStatus(cb: (s: TelegramStatus) => void): () => void;
   onTgFetch(cb: (u: TelegramFetchUpdate) => void): () => void;
+
+  // V4: app updates
+  updatesStatus(): Promise<UpdateStatus>;
+  /** Check again / Try again. Progress arrives on onUpdates. */
+  updatesCheck(): Promise<void>;
+  /** Download update / Try again after a failed download. */
+  updatesDownload(): Promise<void>;
+  updatesCancel(): Promise<void>;
+  /** Not now, or Restart later. */
+  updatesLater(): Promise<void>;
+  updatesRestart(): Promise<void>;
+  onUpdates(cb: (s: UpdateStatus) => void): () => void;
 }
 
 declare global {

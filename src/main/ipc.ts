@@ -15,6 +15,7 @@ import { verifyBrowser } from './capture/browsers';
 import type { Engines } from './ytdlp/ytdlp';
 import { getDefaults, setDefaults } from './defaults';
 import type { TelegramService } from './telegram/service';
+import type { Updates } from './updates';
 
 export interface IpcDeps {
   jobs: JobManager;
@@ -23,6 +24,7 @@ export interface IpcDeps {
   capture: CaptureManager;
   engines: Engines;
   telegram: TelegramService;
+  updates: Updates;
   getWindow: () => BrowserWindow | undefined;
   onCloseChoice: (choice: CloseChoice) => void;
   onSettingsChanged: (prev: Settings, next: Settings) => void;
@@ -258,6 +260,13 @@ export function registerIpc(d: IpcDeps): void {
 
   // ---- app / window
   handle('app:info', null, () => d.appInfo());
+  // ---- V4: app updates
+  handle('updates:get', null, () => d.updates.status());
+  handle('updates:check', null, () => d.updates.check(true));
+  handle('updates:download', null, () => d.updates.download());
+  handle('updates:cancel', null, () => d.updates.cancel());
+  handle('updates:later', null, () => d.updates.later());
+  handle('updates:restart', null, () => d.updates.restart());
   handle('app:closeChoice', z.tuple([z.enum(['hide', 'quit', 'cancel'])]), (c) => d.onCloseChoice(c));
   handle('app:quit', null, () => d.quit());
   handle('app:takePendingLink', null, () => d.takePendingLink());

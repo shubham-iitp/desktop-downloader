@@ -41,7 +41,9 @@ export const settingsSchema = z.object({
     })
     .strict()
     .nullable(),
-  telegramDefaultRange: z.union([z.literal(6), z.literal(24), z.literal(168)])
+  telegramDefaultRange: z.union([z.literal(6), z.literal(24), z.literal(168)]),
+  autoDownloadUpdates: z.boolean(),
+  checkUpdatesOnLaunch: z.boolean()
 });
 
 // customBrowsers are executables the app launches: only capture:addBrowser (after its Chromium
@@ -77,7 +79,9 @@ export function defaultSettings(): Settings {
     captureBrowser: '',
     customBrowsers: [],
     telegramDropGroup: null,
-    telegramDefaultRange: 24
+    telegramDefaultRange: 24,
+    autoDownloadUpdates: true,
+    checkUpdatesOnLaunch: true
   };
 }
 
