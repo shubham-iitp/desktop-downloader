@@ -104,18 +104,20 @@ export function AddPanel({ tab, settings, openTorrentTick, incoming, onIncomingT
     const p = res.value;
     setProbe(p);
     if (p.error && p.error.code !== 'NOT_A_FILE') setFailure(failureOf(tab, p.error));
-    if (p.files) setSelected(new Set(p.files.map((f) => f.index)));
+    // setSelected only lands on the next render, so hand the fresh selection to add() directly.
+    const all = new Set((p.files ?? []).map((f) => f.index));
+    setSelected(all);
     setFileQuery('');
-    if (andAdd && !p.error) await add(p);
+    if (andAdd && !p.error) await add(p, {}, all);
   };
 
-  const add = async (p: ProbeResult, opts: { force?: boolean; overwrite?: boolean } = {}) => {
+  const add = async (p: ProbeResult, opts: { force?: boolean; overwrite?: boolean } = {}, sel: Set<number> = selected) => {
     const files = p.files ?? [];
-    if (p.kind === 'torrent' && files.length && selected.size === 0 && !p.error) {
+    if (p.kind === 'torrent' && files.length && sel.size === 0 && !p.error) {
       setError('Pick at least one file from the torrent.');
       return;
     }
-    const partial = p.kind === 'torrent' && files.length > 0 && selected.size < files.length;
+    const partial = p.kind === 'torrent' && files.length > 0 && sel.size < files.length;
     const h = headers();
     const req: AddJobRequest = {
       url: p.url,
@@ -128,7 +130,7 @@ export function AddPanel({ tab, settings, openTorrentTick, incoming, onIncomingT
       force: opts.force,
       options: {
         ...(h.length ? { headers: h } : {}),
-        ...(partial ? { selectFiles: [...selected].sort((a, b) => a - b) } : {}),
+        ...(partial ? { selectFiles: [...sel].sort((a, b) => a - b) } : {}),
         ...(opts.overwrite !== undefined ? { overwrite: opts.overwrite } : {})
       }
     };
