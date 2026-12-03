@@ -60,8 +60,9 @@ interface FetchRun {
 
 /** The parts of the JobManager this service adds to. */
 export interface TelegramJobs {
-  add(req: { url: string; kind: 'torrent' | 'file'; filename?: string; size?: number | null; resumable?: boolean }): Promise<Job>;
-  addMedia(item: ResolvedItem, quality: string): Promise<Job>;
+  /** V4.1: everything from the popup saves to `dir` (the Telegram folder), whichever tab it runs in. */
+  add(req: { url: string; kind: 'torrent' | 'file'; dir: string; filename?: string; size?: number | null; resumable?: boolean }): Promise<Job>;
+  addMedia(item: ResolvedItem, quality: string, dir: string): Promise<Job>;
   addTelegram(file: { ref: TelegramRef; name: string; size: number; mime?: string }, dir: string): Promise<Job>;
   allowLocal(file: string): void;
   telegramSignedOut(): void;
@@ -677,10 +678,10 @@ export class TelegramService extends EventEmitter implements TelegramSource {
       if (!r) continue;
       try {
         if (r.src === 'tg') await this.jobs.addTelegram({ ref: r.ref, name: r.name, size: r.size, mime: r.mime }, req.dir);
-        else if (r.src === 'tgtorrent') await this.jobs.add({ kind: 'torrent', url: await this.torrentFile(r.ref, r.name) });
-        else if (r.src === 'magnet') await this.jobs.add({ kind: 'torrent', url: r.url });
-        else if (r.src === 'aria2') await this.jobs.add({ kind: 'file', url: r.url, filename: r.name, size: r.size, resumable: r.resumable });
-        else if (r.src === 'ytdlp') await this.jobs.addMedia(r.item, pick.quality || defaultQuality(r.item.qualities));
+        else if (r.src === 'tgtorrent') await this.jobs.add({ kind: 'torrent', url: await this.torrentFile(r.ref, r.name), dir: req.dir });
+        else if (r.src === 'magnet') await this.jobs.add({ kind: 'torrent', url: r.url, dir: req.dir });
+        else if (r.src === 'aria2') await this.jobs.add({ kind: 'file', url: r.url, dir: req.dir, filename: r.name, size: r.size, resumable: r.resumable });
+        else if (r.src === 'ytdlp') await this.jobs.addMedia(r.item, pick.quality || defaultQuality(r.item.qualities), req.dir);
         const tab = ROUTES[r.src].tab;
         added[tab] = (added[tab] ?? 0) + 1;
       } catch (e) {

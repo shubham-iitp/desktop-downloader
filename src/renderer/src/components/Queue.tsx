@@ -1,33 +1,214 @@
-import { useState } from 'react';
-import type { Density, Job, Tab } from '@shared/types';
+import { useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent } from 'react';
+import type { Density, Job, MoveTarget, Tab } from '@shared/types';
 import { tabOf } from '@shared/types';
+import { isMovable, isRunning, queueNumber, tabSections } from '@shared/queueOrder';
 import { formatBytes, formatEta, formatSpeed } from '@shared/limits';
-import { Folder, PauseIcon, Play, Close, Retry, Trash } from '../icons';
+import { Check, Folder, PauseIcon, Play, Close, Retry, Trash } from '../icons';
 import { useTick } from '../hooks';
 
 interface Props {
   tab: Tab;
   jobs: Job[];
   density: Density;
+  /** Settings › Max parallel downloads (aria2's slots, shared by the Normal and Torrent tabs). */
+  parallel: number;
   onRemove: (job: Job) => void;
   /** A captured link expired: open the Videos panel on the page it came from. */
   onFetchAgain: (url: string) => void;
 }
 
-/** The queue for one tab. Runs top to bottom. */
-export function Queue({ tab, jobs, density, onRemove, onFetchAgain }: Props) {
+/** dataTransfer type of a dragged tile, so files or links dragged in from outside are ignored. */
+const DRAG_TYPE = 'application/x-downloader-job';
+/** How long the "moved" message (with Undo) stays. */
+const TOAST_MS = 6000;
+
+interface Toast {
+  moveId: string | null;
+  message: string;
+  /** The tile the message is about: outlined while the message shows. */
+  flash?: string;
+  error?: boolean;
+}
+
+const sameTarget = (a: MoveTarget | null, b: MoveTarget | null) =>
+  !!a && !!b && ('start' in a ? 'start' in b : !('start' in b) && a.before === b.before);
+
+const short = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
+
+/**
+ * The queue for one tab: Downloading now, then Up next (numbered in the order it will start), then
+ * finished and failed tiles. Any unfinished tile can be dragged to change its place (V4.1).
+ */
+export function Queue({ tab, jobs, density, parallel, onRemove, onFetchAgain }: Props) {
   const videos = tab === 'videos';
   const tgTab = tab === 'telegram';
-  let rows = jobs.filter((j) => tabOf(j.kind) === tab);
-  // Captured links expire within hours, so unfinished captured jobs sit (and run) at the top.
-  if (videos) rows = [...rows.filter(capturedFirst), ...rows.filter((j) => !capturedFirst(j))];
-  const done = rows.filter((j) => j.status === 'completed').length;
-  // Queue positions: aria2's slots are shared by the Torrent and Normal tabs; yt-dlp has its own 3, Telegram its own 2.
-  const queuedOrder = (
-    videos ? rows.filter((j) => j.engine === 'ytdlp') : tgTab ? rows.filter((j) => j.engine === 'telegram') : jobs.filter((j) => j.engine !== 'ytdlp' && j.engine !== 'telegram')
-  )
-    .filter((j) => j.status === 'queued')
-    .map((j) => j.id);
+  const { running, upNext, rest } = tabSections(jobs, tab);
+  const slots = videos ? 3 : tgTab ? 2 : parallel;
+  const done = rest.filter((j) => j.status === 'completed').length;
+  const queued = upNext.filter((j) => j.status === 'queued').length;
+
+  const [drag, setDrag] = useState<{ id: string; target: MoveTarget | null } | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const dragged = drag ? jobs.find((j) => j.id === drag.id) : undefined;
+  // A job that finishes or fails mid-drag can't be moved any more: cancel the drag.
+  useEffect(() => {
+    if (drag && (!dragged || !isMovable(dragged))) setDrag(null);
+  }, [drag, dragged]);
+  useEffect(() => {
+    setToast(null);
+    setDrag(null);
+  }, [tab]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), TOAST_MS);
+    return () => clearTimeout(t);
+  }, [toast]);
+  // Keyboard moves re-order the list; keep focus on the tile that moved.
+  useEffect(() => {
+    if (!focusId) return;
+    listRef.current?.querySelector<HTMLElement>(`[data-job="${focusId}"]`)?.focus();
+  }, [focusId, jobs]);
+
+  /** Same place it already has: dropping there changes nothing. */
+  const isNoop = (j: Job, t: MoveTarget) => {
+    if ('start' in t) return isRunning(j.status);
+    if (t.before === j.id) return true;
+    const k = upNext.findIndex((x) => x.id === j.id);
+    return k >= 0 && (upNext[k + 1]?.id ?? null) === t.before;
+  };
+
+  const move = async (j: Job, target: MoveTarget, viaKeys = false) => {
+    if (isNoop(j, target)) return;
+    const r = await window.dl.move(j.id, target);
+    if (!r.ok) return setToast({ moveId: null, message: r.error.message, error: true });
+    if (r.value.moveId) setToast({ moveId: r.value.moveId, message: r.value.message, flash: j.id });
+    if (viaKeys) setFocusId(j.id);
+  };
+
+  const undo = async () => {
+    const moveId = toast?.moveId;
+    setToast(null);
+    if (!moveId) return;
+    const r = await window.dl.undoMove(moveId);
+    if (!r.ok) setToast({ moveId: null, message: r.error.message, error: true });
+  };
+
+  /** Where a tile under the pointer puts the dragged one. */
+  const targetAt = (over: Job, e: DragEvent<HTMLElement>): MoveTarget => {
+    if (isRunning(over.status)) return { start: true };
+    const k = upNext.findIndex((x) => x.id === over.id);
+    if (k < 0) return { before: null }; // finished and failed tiles: the end of Up next
+    const r = e.currentTarget.getBoundingClientRect();
+    if (e.clientY < r.top + r.height / 2) return { before: over.id };
+    const next = upNext.slice(k + 1).find((x) => x.id !== drag?.id);
+    return { before: next?.id ?? null };
+  };
+
+  const over = (target: MoveTarget) => (e: DragEvent<HTMLElement>) => {
+    if (!drag || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (!sameTarget(drag.target, target)) setDrag({ ...drag, target });
+  };
+
+  const drop = (e: DragEvent<HTMLElement>) => {
+    if (!drag || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+    e.preventDefault();
+    const { target } = drag;
+    setDrag(null);
+    if (dragged && target && isMovable(dragged)) void move(dragged, target);
+  };
+
+  const active = drag?.target && dragged && !isNoop(dragged, drag.target) ? drag.target : null;
+  const startZone = !!active && 'start' in active;
+  const others = running.filter((j) => j.id !== drag?.id);
+  const lineLabel = (): string => {
+    if (!active || !dragged) return '';
+    if ('start' in active) {
+      const bumped = running.length >= slots ? others[others.length - 1] : undefined;
+      return bumped ? `Starts now · ${short(bumped.title, 18)} stops and becomes #1` : 'Starts now';
+    }
+    if (dragged.status === 'paused') return 'Moves here · stays paused';
+    // A downloading tile dropped here frees its slot: the first waiting tile starts and leaves Up next.
+    const promoted = isRunning(dragged.status) ? upNext.find((x) => x.status === 'queued') : undefined;
+    const ahead = upNext.filter((x) => x.id !== dragged.id && x.id !== promoted?.id);
+    // Dropped just before the tile that takes the slot: nothing waits ahead of it.
+    const k = active.before == null ? ahead.length : Math.max(0, ahead.findIndex((x) => x.id === active.before));
+    return `Becomes #${ahead.slice(0, k).filter((x) => x.status === 'queued').length + 1}`;
+  };
+  const line = <div className="drop-line" aria-hidden="true"><span>{lineLabel()}</span></div>;
+  const lineBefore = (id: string) => !!active && !('start' in active) && active.before === id;
+
+  const keys = (j: Job) => (e: KeyboardEvent<HTMLElement>) => {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || !isMovable(j)) return;
+    e.preventDefault();
+    const up = e.key === 'ArrowUp';
+    if (isRunning(j.status)) {
+      if (!up) void move(j, { before: upNext[0]?.id ?? null }, true);
+      return;
+    }
+    const k = upNext.findIndex((x) => x.id === j.id);
+    if (k < 0) return;
+    if (up) void move(j, k === 0 ? { start: true } : { before: upNext[k - 1].id }, true);
+    else if (k < upNext.length - 1) void move(j, { before: upNext[k + 2]?.id ?? null }, true);
+  };
+
+  const tile = (j: Job, section: 'running' | 'upNext' | 'rest') => {
+    const movable = isMovable(j);
+    const cls = [
+      movable ? 'movable' : '',
+      drag?.id === j.id ? 'dragging' : '',
+      toast?.flash === j.id ? 'flash' : '',
+      startZone && section === 'running' ? 'start-zone' : ''
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const n = j.status === 'queued' ? queueNumber(upNext, j.id) : 0;
+    const handlers: HTMLAttributes<HTMLDivElement> & { 'data-job': string } = {
+      'data-job': j.id,
+      draggable: movable,
+      tabIndex: movable ? 0 : undefined,
+      role: 'group',
+      'aria-roledescription': movable ? 'draggable download' : undefined,
+      'aria-label': movable
+        ? `${j.title}${n ? `, number ${n} in Up next` : ''}. Drag to change its place in the queue, or press Alt+Up / Alt+Down.`
+        : undefined,
+      onDragStart: (e) => {
+        if (!movable) return e.preventDefault();
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData(DRAG_TYPE, j.id);
+        setToast(null);
+        setDrag({ id: j.id, target: null });
+      },
+      onDragEnd: () => setDrag(null),
+      onDragOver: (e) => {
+        if (!drag || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+        over(targetAt(j, e))(e);
+      },
+      onDrop: drop,
+      onKeyDown: keys(j)
+    };
+    return (
+      <div key={j.id} style={{ display: 'contents' }}>
+        {lineBefore(j.id) && line}
+        <JobRow
+          job={j}
+          queuePos={n}
+          compact={density === 'compact'}
+          className={cls}
+          rowProps={handlers}
+          onRemove={() => onRemove(j)}
+          onFetchAgain={() => onFetchAgain(j.media?.pageUrl ?? j.url)}
+        />
+      </div>
+    );
+  };
+
+  const empty = running.length + upNext.length + rest.length === 0;
+  const showRunning = running.length > 0 || (!!drag && !!dragged && !isRunning(dragged.status));
 
   return (
     <>
@@ -48,7 +229,21 @@ export function Queue({ tab, jobs, density, onRemove, onFetchAgain }: Props) {
           Clear completed ({done})
         </button>
       </div>
-      {rows.length === 0 && (
+      {toast && (
+        <div role="status" className={`queue-toast${toast.error ? ' error' : ''}`}>
+          {!toast.error && <Check size={16} style={{ flex: 'none', color: 'var(--ok)' }} />}
+          <span style={{ flex: 1, minWidth: 0, lineHeight: 1.45, color: toast.error ? 'var(--err)' : undefined }}>{toast.message}</span>
+          {toast.moveId && (
+            <button className="btn" onClick={() => void undo()} style={{ height: 30, padding: '0 12px', fontSize: 12, fontWeight: 600 }}>
+              Undo
+            </button>
+          )}
+          <button className="btn icon-btn" aria-label="Dismiss" onClick={() => setToast(null)} style={{ width: 26, height: 26, border: 0, background: 'transparent' }}>
+            <Close size={10} />
+          </button>
+        </div>
+      )}
+      {empty && (
         <div
           className="muted"
           style={{ padding: '48px 24px', textAlign: 'center', border: '1px dashed var(--line)', borderRadius: 12 }}
@@ -60,16 +255,29 @@ export function Queue({ tab, jobs, density, onRemove, onFetchAgain }: Props) {
               : 'Nothing here yet. Paste a link on the right to start.'}
         </div>
       )}
-      {rows.map((j) => (
-        <JobRow
-          key={j.id}
-          job={j}
-          queuePos={queuedOrder.indexOf(j.id) + 1}
-          compact={density === 'compact'}
-          onRemove={() => onRemove(j)}
-          onFetchAgain={() => onFetchAgain(j.media?.pageUrl ?? j.url)}
-        />
-      ))}
+      <div ref={listRef} style={{ display: 'contents' }}>
+        {showRunning && (
+          <div className="queue-section" onDragOver={over({ start: true })} onDrop={drop}>
+            <span>Downloading now</span>
+            <span>
+              {running.length} of {slots} slot{slots === 1 ? '' : 's'} · drop a tile here to start it
+            </span>
+          </div>
+        )}
+        {startZone && line}
+        {running.map((j) => tile(j, 'running'))}
+        {upNext.length > 0 && (
+          <div className="queue-section" onDragOver={over({ before: upNext.find((x) => x.id !== drag?.id)?.id ?? null })} onDrop={drop}>
+            <span>Up next</span>
+            <span>
+              {queued} waiting · drag a tile to change its number
+            </span>
+          </div>
+        )}
+        {upNext.map((j) => tile(j, 'upNext'))}
+        {active && !('start' in active) && active.before == null && line}
+        {rest.map((j) => tile(j, 'rest'))}
+      </div>
     </>
   );
 }
@@ -85,18 +293,20 @@ const STATUS_COLOR: Record<string, string> = {
   cancelled: 'var(--muted)'
 };
 
-const capturedFirst = (j: Job) => j.media?.source === 'captured' && j.status !== 'completed';
-
 function JobRow({
   job: j,
   queuePos,
   compact,
+  className,
+  rowProps,
   onRemove,
   onFetchAgain
 }: {
   job: Job;
   queuePos: number;
   compact: boolean;
+  className: string;
+  rowProps: HTMLAttributes<HTMLDivElement>;
   onRemove: () => void;
   onFetchAgain: () => void;
 }) {
@@ -158,9 +368,8 @@ function JobRow({
       : st === 'postprocessing'
         ? `${j.postNote ?? 'Processing…'}  ·  ffmpeg`
         : st === 'queued'
-        ? queuePos <= 1
-          ? 'Next in line · starts when a slot frees up'
-          : `Position ${queuePos} in queue · ${queuePos - 1} ahead of it`
+        ? (j.doneBytes > 0 ? `${progress} kept · ` : '') +
+          (queuePos <= 1 ? 'Next in line · starts when a slot frees up' : `Position ${queuePos} in queue · ${queuePos - 1} ahead of it`)
         : st === 'paused'
           ? `${progress} · paused${j.resumable ? '' : ' · resuming restarts from 0'}`
           : st === 'error'
@@ -177,7 +386,9 @@ function JobRow({
       ? [j.host, j.media?.source === 'captured' ? 'captured' : '', ytdlp ? 'yt-dlp' : 'aria2c'].filter(Boolean).join(' · ')
       : !torrent
         ? [j.host, j.kind === 'metalink' ? 'Metalink' : j.resumable ? 'Resumable' : 'No resume'].filter(Boolean).join(' · ')
-        : j.selectionNote
+        : j.selectionNote,
+    // V4.1: everything from the Telegram popup saves to the Telegram folder, whichever tab it runs in.
+    j.fromTelegram && tabOf(j.kind) !== 'telegram' ? `from Telegram · saves to ${shortDir(j.dir)}` : ''
   ]
     .filter(Boolean)
     .join('  ·  ');
@@ -195,7 +406,7 @@ function JobRow({
   };
 
   return (
-    <div className={`row${compact ? ' compact' : ''}`}>
+    <div {...rowProps} className={`row${compact ? ' compact' : ''}${className ? ` ${className}` : ''}`}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={j.title}>
@@ -289,6 +500,12 @@ function JobRow({
       </div>
     </div>
   );
+}
+
+/** The last two folders of a path: "Downloads\\Telegram". */
+function shortDir(dir: string): string {
+  const sep = dir.includes('\\') ? '\\' : '/';
+  return dir.replace(/[\\/]+$/, '').split(/[\\/]/).slice(-2).join(sep);
 }
 
 function joinPath(dir: string, name: string): string {

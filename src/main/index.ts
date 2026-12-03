@@ -104,8 +104,8 @@ jobs.setMediaServices({
 });
 // V3: Telegram (the user's own account). Telegram files download through the signed-in client.
 const telegram = new TelegramService(db, settings, {
-  add: (req) => jobs.add(req),
-  addMedia: (item, quality) => jobs.addMedia(item, quality),
+  add: (req) => jobs.add(req, { fromTelegram: true }),
+  addMedia: (item, quality, dir) => jobs.addMedia(item, quality, dir, { fromTelegram: true }),
   addTelegram: (file, dir) => jobs.addTelegram(file, dir),
   allowLocal: (file) => jobs.allowedLocal.add(file),
   telegramSignedOut: () => void jobs.telegramSignedOut(),

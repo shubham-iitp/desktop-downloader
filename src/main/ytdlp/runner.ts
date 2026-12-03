@@ -5,6 +5,7 @@ import { app } from 'electron';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { ErrorCode, Job } from '@shared/types';
+import { byRank } from '@shared/queueOrder';
 import { mapYtdlpError, parseYtLine, postNote, POST_PREFIX, PROGRESS_PREFIX, safeHlsMaster, ytdlpFormatArgs } from '../capture/classify';
 import { ytdlpPath } from '../bin';
 import { killTree, spawnHelper } from '../proc';
@@ -78,8 +79,8 @@ interface Run {
 }
 
 /**
- * Runs yt-dlp video jobs, one child process each, at most VIDEO_SLOTS at a time. Captured
- * jobs start first: their links are signed and expire within hours. Pause and cancel kill
+ * Runs yt-dlp video jobs, one child process each, at most VIDEO_SLOTS at a time, in queue order
+ * (captured jobs join it at the top: their links are signed and expire within hours). Pause and cancel kill
  * the process tree; resume re-runs the command and yt-dlp continues from its .part files.
  */
 export class MediaRunner {
@@ -102,7 +103,7 @@ export class MediaRunner {
     const waiting = this.hooks
       .list()
       .filter((j) => j.engine === 'ytdlp' && j.status === 'queued' && !this.runs.has(j.id) && !this.starting.has(j.id))
-      .sort((a, b) => Number(b.media?.source === 'captured') - Number(a.media?.source === 'captured') || a.createdAt - b.createdAt);
+      .sort(byRank);
     for (const job of waiting) {
       if (this.busy >= VIDEO_SLOTS) break;
       this.starting.add(job.id);

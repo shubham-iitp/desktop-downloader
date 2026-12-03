@@ -11,12 +11,15 @@ import {
   type JobError,
   type JobStatus,
   type JobUpdate,
+  type MoveResult,
+  type MoveTarget,
   type ProbeResult,
   type Settings,
   type Tab,
   type TelegramRef
 } from '@shared/types';
 import { canTransition } from '@shared/jobState';
+import { byRank, groupOf, isRanked, planMove, queueNumber, rankOf, tabSections, type SlotGroup } from '@shared/queueOrder';
 import { AUTO_RETRY_CODES, RETRY_BACKOFF_MS, friendlyError, mapAria2Error } from '@shared/errors';
 import { toAria2Limit } from '@shared/limits';
 import type { Aria2Client, Aria2Event } from '../aria2/client';
@@ -25,10 +28,10 @@ import { globalAria2Options, type SettingsStore } from '../settings';
 import { sanitizeFilename } from '../probeParse';
 import { log } from '../log';
 import { infoHashFromMagnet, infoHashFromTorrent } from '../torrentHash';
-import { MediaRunner } from '../ytdlp/runner';
+import { MediaRunner, VIDEO_SLOTS } from '../ytdlp/runner';
 import { qualityExt, qualityTag, ytdlpQualities, type YtInfo } from '../capture/classify';
 import type { ResolvedItem } from '../capture/session';
-import { partPath, TelegramRunner, type TelegramSource } from '../telegram/engine';
+import { partPath, TELEGRAM_SLOTS, TelegramRunner, type TelegramSource } from '../telegram/engine';
 
 interface A2File {
   index: string;
@@ -57,6 +60,22 @@ interface A2Status {
 
 const POLL_KEYS = ['gid', 'status', 'totalLength', 'completedLength', 'downloadSpeed', 'uploadSpeed', 'connections', 'numSeeders'];
 const FULL_KEYS = [...POLL_KEYS, 'followedBy', 'errorCode', 'errorMessage', 'files', 'bittorrent', 'seeder', 'infoHash'];
+
+/** What Undo needs to put a queue move back. */
+interface MoveSnapshot {
+  id: string;
+  /** Every ranked job's rank before the move. */
+  orders: Map<string, number | undefined>;
+  started: string[];
+  stopped: string[];
+  /** The moved job was paused: Undo leaves it paused again. */
+  wasPaused: string[];
+}
+
+/** Whole-number percent done, or null when the size is unknown. */
+function percent(j: Job): number | null {
+  return j.totalBytes && j.totalBytes > 0 ? Math.min(100, Math.floor((j.doneBytes / j.totalBytes) * 100)) : null;
+}
 
 export interface Notifier {
   done(job: Job): void;
@@ -128,6 +147,13 @@ export class JobManager extends EventEmitter {
   private tg?: TelegramRunner;
   /** Called when a Telegram download finds the session gone (revoked, logged out elsewhere). */
   private onTgSignedOut?: () => void;
+  /** V4.1: the last queue move, kept so it can be undone (only the last one can). */
+  private lastMove?: MoveSnapshot;
+  /** aria2 jobs being paused only to change places: their pause isn't the user's. */
+  private shuffling = new Set<string>();
+  private orderSyncTimer?: NodeJS.Timeout;
+  /** Serialises moves, so a second drop waits for the first to reach the engines. */
+  private moveChain: Promise<unknown> = Promise.resolve();
 
   constructor(
     private db: Db,
@@ -499,7 +525,7 @@ export class JobManager extends EventEmitter {
 
   // ---------------------------------------------------------------- commands
 
-  async add(req: AddJobRequest): Promise<Job> {
+  async add(req: AddJobRequest, extra: { fromTelegram?: boolean } = {}): Promise<Job> {
     const s = this.settings.get();
     const tab = tabOf(req.kind);
     const dir = path.resolve(req.dir || folderFor(s, tab));
@@ -544,6 +570,7 @@ export class JobManager extends EventEmitter {
       resumable,
       host: hostOf(req.url),
       options,
+      fromTelegram: extra.fromTelegram || undefined,
       createdAt: now,
       updatedAt: now
     };
@@ -750,6 +777,243 @@ export class JobManager extends EventEmitter {
     if (prev.historyKeep !== next.historyKeep) this.pruneHistory();
   }
 
+  // ---------------------------------------------------------------- queue order (V4.1)
+
+  /** Ranked jobs (unfinished and failed), first to run first. */
+  private ranked(): Job[] {
+    return [...this.jobs.values()].filter((j) => isRanked(j.status)).sort(byRank);
+  }
+
+  /** A rank above every ranked job: joins the queue at the top. */
+  private topRank(): number {
+    const first = this.ranked()[0];
+    return first ? rankOf(first) - 1024 : Date.now();
+  }
+
+  /**
+   * Drag-to-reorder: puts a job at the top (Starts now) or before another job in Up next.
+   * Moves run one at a time; each one replaces the move Undo would restore.
+   */
+  move(id: string, target: MoveTarget): Promise<MoveResult> {
+    const next = this.moveChain.then(() => this.doMove(id, target));
+    this.moveChain = next.catch(() => {});
+    return next;
+  }
+
+  private async doMove(id: string, target: MoveTarget): Promise<MoveResult> {
+    const job = this.get(id);
+    const group = groupOf(job);
+    const items = this.ranked();
+    const plan = planMove(
+      items.map((j) => ({ id: j.id, tab: tabOf(j.kind), group: groupOf(j), status: j.status })),
+      id,
+      target,
+      await this.hasFreeSlot(group)
+    );
+    if (!plan) return { moveId: null, message: '' };
+    if (isTg(job) && job.signedOut && plan.start.includes(job.id)) {
+      throw new AppError('TELEGRAM_SIGNED_OUT', 'Sign in to Telegram again to start this download.');
+    }
+
+    const snapshot: MoveSnapshot = {
+      id: crypto.randomUUID(),
+      orders: new Map(items.map((j) => [j.id, j.order])),
+      started: plan.start,
+      stopped: plan.stop,
+      wasPaused: job.status === 'paused' ? [job.id] : []
+    };
+    const pctBefore = new Map(plan.stop.map((sid) => [sid, percent(this.jobs.get(sid)!)]));
+    plan.order.forEach((jid, i) => {
+      const j = this.jobs.get(jid);
+      if (j) j.order = i * 1024;
+    });
+    try {
+      await this.applyRunning(
+        group,
+        plan.start.map((jid) => this.get(jid)),
+        plan.stop.map((jid) => this.get(jid)),
+        new Set()
+      );
+    } catch (e) {
+      log.warn('queue move failed', e);
+      for (const [jid, o] of snapshot.orders) {
+        const j = this.jobs.get(jid);
+        if (j) j.order = o;
+      }
+      this.persistOrder(items);
+      this.scheduleOrderSync();
+      throw new AppError('UNKNOWN', `Couldn’t move ${job.title}.`);
+    }
+    this.persistOrder(items);
+    this.lastMove = snapshot;
+
+    // The message names what happened, in the words of the tile.
+    const upNext = tabSections(this.list(), tabOf(job.kind)).upNext;
+    const n = queueNumber(upNext, job.id);
+    const stoppedJob = plan.stop.map((sid) => this.jobs.get(sid)).find((j) => j && j.id !== job.id);
+    const at = (sid: string) => {
+      const p = pctBefore.get(sid);
+      return p == null ? '' : ` at ${p}%`;
+    };
+    let message: string;
+    if (plan.start.includes(job.id)) {
+      message = `${job.title} started.`;
+      if (stoppedJob) message += ` ${stoppedJob.title} stopped${at(stoppedJob.id)} and is now #1; it carries on from there next.`;
+    } else if (plan.stop.includes(job.id)) {
+      message = `${job.title} stopped${at(job.id)} and is now #${n}.`;
+    } else if (job.status === 'paused') {
+      message = `${job.title} moved. It stays paused until you resume it.`;
+    } else {
+      message = `${job.title} is now #${n}.${n === 1 ? ' It starts as soon as a slot frees up.' : ''}`;
+    }
+    return { moveId: snapshot.id, message };
+  }
+
+  /** Undo: puts back the order and, after a Starts now drop, stops the dropped job and resumes the displaced one. */
+  undoMove(moveId: string): Promise<MoveResult> {
+    const next = this.moveChain.then(() => this.doUndo(moveId));
+    this.moveChain = next.catch(() => {});
+    return next;
+  }
+
+  private async doUndo(moveId: string): Promise<MoveResult> {
+    const m = this.lastMove;
+    if (!m || m.id !== moveId) throw new AppError('UNKNOWN', 'Only the last move can be undone.');
+    this.lastMove = undefined;
+    const touched: Job[] = [];
+    for (const [jid, o] of m.orders) {
+      const j = this.jobs.get(jid);
+      if (j && isRanked(j.status)) {
+        j.order = o;
+        touched.push(j);
+      }
+    }
+    // What the move started stops again; what it stopped starts again (if they're still around).
+    const stop = m.started.map((jid) => this.jobs.get(jid)).filter((j): j is Job => !!j && j.status === 'active');
+    const start = m.stopped
+      .map((jid) => this.jobs.get(jid))
+      .filter((j): j is Job => !!j && (j.status === 'queued' || j.status === 'paused'));
+    if (start.length) {
+      // They held a slot before the move: put them first so the engine picks them.
+      let top = this.topRank();
+      for (const j of [...start].reverse()) j.order = top -= 1024;
+    }
+    const group = (stop[0] ?? start[0]) ? groupOf(stop[0] ?? start[0]) : undefined;
+    if (group) {
+      try {
+        await this.applyRunning(group, start, stop, new Set(m.wasPaused));
+      } catch (e) {
+        log.warn('undo move failed', e);
+        throw new AppError('UNKNOWN', 'Couldn’t undo the move.');
+      }
+    }
+    this.persistOrder(touched);
+    this.scheduleOrderSync();
+    return { moveId: null, message: '' };
+  }
+
+  /** Whether a job of this group would start right away. */
+  private async hasFreeSlot(group: SlotGroup): Promise<boolean> {
+    if (group === 'ytdlp') return this.media.busy < VIDEO_SLOTS;
+    if (group === 'telegram') return !this.tg || this.tg.busy < TELEGRAM_SLOTS;
+    const client = this.client;
+    if (!client?.connected) return true;
+    // aria2 counts seeding torrents against max-concurrent-downloads too, so ask it.
+    const active = await client.call<A2Status[]>('aria2.tellActive', ['gid']).catch(() => [] as A2Status[]);
+    return active.length < this.settings.get().maxConcurrent;
+  }
+
+  /**
+   * Swaps which jobs hold slots: `stop` jobs stop (progress kept) and wait, `start` jobs start.
+   * Every job's `order` is already set, so the engines pick the right ones.
+   */
+  private async applyRunning(group: SlotGroup, start: Job[], stop: Job[], pauseAfter: Set<string>): Promise<void> {
+    if (group !== 'aria2') {
+      const runner = group === 'ytdlp' ? this.media : this.tg;
+      for (const j of stop) {
+        await runner?.stop(j.id);
+        j.waitUntil = undefined;
+        this.setStatus(j, pauseAfter.has(j.id) ? 'paused' : 'queued');
+      }
+      for (const j of start) if (j.status === 'paused') this.setStatus(j, 'queued');
+      runner?.schedule();
+      return;
+    }
+    if (!start.length && !stop.length) {
+      await this.syncOrder();
+      return;
+    }
+    const client = this.requireClient();
+    for (const j of start) {
+      if (j.status !== 'paused') continue;
+      const ok = j.gid ? await client.call('aria2.unpause', j.gid).then(() => true, () => false) : false;
+      this.setStatus(j, 'queued');
+      if (!ok) await this.submit(j, { continue: true });
+    }
+    await this.syncOrder(); // the jobs to start are first in aria2's waiting list now
+    for (const j of stop) {
+      if (!j.gid) continue;
+      this.shuffling.add(j.id);
+      await client.call('aria2.forcePause', j.gid);
+    }
+    try {
+      if (stop.length) {
+        // aria2 hands the freed slots to the head of its waiting list; wait for that before the stopped jobs rejoin it.
+        await this.waitFor(stop.map((j) => j.gid).filter((g): g is string => !!g), (s) => s === 'paused');
+        await this.waitFor(start.map((j) => j.gid).filter((g): g is string => !!g), (s) => s === 'active');
+      }
+      for (const j of stop) {
+        if (!j.gid) continue;
+        if (pauseAfter.has(j.id)) {
+          this.setStatus(j, 'paused');
+        } else {
+          await client.call('aria2.unpause', j.gid);
+          this.setStatus(j, 'queued');
+        }
+        j.speed = 0;
+        j.eta = null;
+      }
+      await this.syncOrder();
+    } finally {
+      for (const j of stop) this.shuffling.delete(j.id);
+    }
+    this.ensurePolling();
+  }
+
+  /** Polls aria2 until every gid's status passes `ok` (max ~4 s). */
+  private async waitFor(gids: string[], ok: (s: A2Status['status']) => boolean): Promise<void> {
+    const client = this.client;
+    for (let i = 0; i < 20 && client?.connected && gids.length; i++) {
+      const res = await Promise.all(gids.map((g) => client.call<A2Status>('aria2.tellStatus', g, ['status']).catch(() => undefined)));
+      if (res.every((s) => !s || ok(s.status) || s.status === 'complete' || s.status === 'error' || s.status === 'removed')) return;
+      await sleep(200);
+    }
+  }
+
+  /** Saves changed ranks now: the order survives a restart. */
+  private persistOrder(jobs: Job[]): void {
+    for (const j of jobs) if (this.jobs.has(j.id)) this.markDirty(j, true);
+  }
+
+  private scheduleOrderSync(): void {
+    if (this.orderSyncTimer) return;
+    this.orderSyncTimer = setTimeout(() => {
+      this.orderSyncTimer = undefined;
+      void this.syncOrder().catch((e) => log.warn('order sync failed', e));
+    }, 300);
+  }
+
+  /** Makes aria2's waiting list match the queue order (paused jobs keep their place too). */
+  private async syncOrder(): Promise<void> {
+    const client = this.client;
+    if (!client?.connected) return;
+    const waiting = await client.call<A2Status[]>('aria2.tellWaiting', 0, 10_000, ['gid']);
+    const ours = waiting.map((s) => ({ gid: s.gid, job: this.jobByGid(s.gid) })).filter((x): x is { gid: string; job: Job } => !!x.job);
+    const want = [...ours].sort((a, b) => byRank(a.job, b.job));
+    if (want.every((x, i) => x.gid === ours[i].gid)) return;
+    await client.multicall(want.map((x, i): [string, ...unknown[]] => ['aria2.changePosition', x.gid, i, 'POS_SET']));
+  }
+
   // ---------------------------------------------------------------- video jobs (V2)
 
   /**
@@ -757,7 +1021,7 @@ export class JobManager extends EventEmitter {
    * yt-dlp entries and captured HLS / DASH run through yt-dlp; a captured progressive file
    * goes to aria2 with the captured headers, so it gets a segmented multi-connection download.
    */
-  async addMedia(item: ResolvedItem, quality: string, dirIn?: string): Promise<Job> {
+  async addMedia(item: ResolvedItem, quality: string, dirIn?: string, extra: { fromTelegram?: boolean } = {}): Promise<Job> {
     const s = this.settings.get();
     const dir = path.resolve(dirIn || folderFor(s, 'videos'));
     try {
@@ -796,6 +1060,9 @@ export class JobManager extends EventEmitter {
       engine: aria2 ? 'aria2' : 'ytdlp',
       media: { source: captured ? 'captured' : 'ytdlp', type: item.type, quality: q.key, pageUrl: item.pageUrl, cookieFile: item.cookieFile },
       options: captured && item.headers.length ? { headers: item.headers } : {},
+      // Captured links are signed and expire within hours: they join the queue at the top.
+      order: captured ? this.topRank() : undefined,
+      fromTelegram: extra.fromTelegram || undefined,
       createdAt: now,
       updatedAt: now
     };
@@ -912,6 +1179,7 @@ export class JobManager extends EventEmitter {
           break;
         }
         case 'aria2.onDownloadPause':
+          if (this.shuffling.has(job.id)) break; // paused only to change places
           if (job.status === 'active' || job.status === 'queued') this.setStatus(job, 'paused');
           break;
         case 'aria2.onBtDownloadComplete':
@@ -1148,9 +1416,9 @@ export class JobManager extends EventEmitter {
     }
     job.gid = gid;
     this.byGid.set(gid, job.id);
-    // Captured links are signed and expire within hours: they go to the top of the queue.
-    if (job.media?.source === 'captured') await client.call('aria2.changePosition', gid, 0, 'POS_SET').catch(() => {});
     this.setStatus(job, flags.pause ? 'paused' : 'queued');
+    // aria2 appends what it's given; its waiting list follows the queue order (V4.1).
+    this.scheduleOrderSync();
   }
 
   private applyStatus(job: Job, s: A2Status): void {
@@ -1182,7 +1450,7 @@ export class JobManager extends EventEmitter {
     if (job.status !== 'completed') {
       const next: JobStatus | undefined =
         s.status === 'active' ? 'active' : s.status === 'waiting' ? 'queued' : s.status === 'paused' ? 'paused' : undefined;
-      if (next) this.setStatus(job, next);
+      if (next && !(next === 'paused' && this.shuffling.has(job.id))) this.setStatus(job, next);
     }
     this.markDirty(job);
   }

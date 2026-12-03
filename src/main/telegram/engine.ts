@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ErrorCode, ExistsPolicy, Job, TelegramRef } from '@shared/types';
 import { numberedName, resumeOffset } from './extract';
+import { byRank } from '@shared/queueOrder';
 import { log } from '../log';
 
 /** Telegram downloads that run at once (tech doc: at most 2, to stay within Telegram's limits). */
@@ -84,7 +85,7 @@ export class TelegramRunner {
     const waiting = this.hooks
       .list()
       .filter((j) => j.engine === 'telegram' && j.status === 'queued' && !this.runs.has(j.id))
-      .sort((a, b) => a.createdAt - b.createdAt);
+      .sort(byRank);
     for (const job of waiting) {
       if (this.runs.size >= TELEGRAM_SLOTS) break;
       const run: Run = { stopped: false, done: Promise.resolve() };

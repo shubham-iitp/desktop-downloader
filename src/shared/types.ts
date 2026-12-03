@@ -97,6 +97,13 @@ export interface Job {
   waitUntil?: number;
   /** Paused because the Telegram session ended; resumes after signing in again. */
   signedOut?: boolean;
+  /**
+   * V4.1: the job's place in the queue (lower runs first). Missing on jobs from older versions,
+   * which fall back to createdAt. Only the main process writes it.
+   */
+  order?: number;
+  /** V4.1: added from the Telegram popup (saves to the Telegram folder whichever tab it runs in). */
+  fromTelegram?: boolean;
   error?: JobError;
   retries?: number;
   createdAt: number;
@@ -508,6 +515,15 @@ export interface AppInfo {
 
 /** IPC handlers that can fail in user-facing ways return this instead of throwing. */
 export type Result<T> = { ok: true; value: T } | { ok: false; error: JobError };
+
+/** V4.1: where a dragged tile was dropped. `start`: at the top (Starts now); `before`: in Up next, before that job (null = the end). */
+export type MoveTarget = { start: true } | { before: string | null };
+
+/** V4.1: what a move did. `moveId` is null when nothing changed (dropped back where it was). */
+export interface MoveResult {
+  moveId: string | null;
+  message: string;
+}
 
 export type CloseChoice = 'hide' | 'quit' | 'cancel';
 

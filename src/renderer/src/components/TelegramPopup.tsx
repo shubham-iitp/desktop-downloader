@@ -82,8 +82,8 @@ export function TelegramPopup({ update, groupName, settings, onClose, onAdded }:
   const route = Object.keys(byTab).length
     ? `Goes to: ${ORDER.filter((t) => byTab[t])
         .map((t) => `${byTab[t]} → ${TAB_NAME[t]} tab`)
-        .join('  ·  ')}. Links, torrents and videos use their own tab’s folder.`
-    : 'Nothing selected yet. Links, torrents and videos use their own tab’s folder.';
+        .join('  ·  ')}. Everything is saved to the folder above.`
+    : 'Nothing selected yet. Everything you add is saved to the folder above.';
 
   const add = async () => {
     if (!sel.length) return;
@@ -197,7 +197,7 @@ export function TelegramPopup({ update, groupName, settings, onClose, onAdded }:
       footer={
         <FolderFooter
           id="tgp-dir"
-          label="Telegram files save to"
+          label="Saves to"
           folder={folder}
           setFolder={setFolder}
           count={sel.length}

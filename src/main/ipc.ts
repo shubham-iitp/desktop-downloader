@@ -138,6 +138,10 @@ export function registerIpc(d: IpcDeps): void {
   handle('job:resume', z.tuple([id]), (i) => wrap(() => d.jobs.resume(i)));
   handle('job:retry', z.tuple([id]), (i) => wrap(() => d.jobs.retry(i)));
   handle('job:cancel', z.tuple([id, z.boolean()]), (i, del) => wrap(() => d.jobs.cancel(i, del)));
+  // V4.1: drag-to-reorder. The target is a job id, not an index, so a list that changed meanwhile can't misplace it.
+  const moveTarget = z.union([z.object({ start: z.literal(true) }).strict(), z.object({ before: id.nullable() }).strict()]);
+  handle('job:move', z.tuple([id, moveTarget]), (i, target) => wrap(() => d.jobs.move(i, target)));
+  handle('job:undoMove', z.tuple([z.string().uuid()]), (moveId) => wrap(() => d.jobs.undoMove(moveId)));
   handle('job:setConnections', z.tuple([id, z.number().int().min(1).max(200)]), (i, n) => wrap(() => d.jobs.setConnections(i, n)));
   handle('job:clearCompleted', z.tuple([z.enum(['torrent', 'normal', 'videos', 'telegram'])]), (tab) => wrap(() => d.jobs.clearCompleted(tab)));
   handle('job:list', null, () => d.jobs.list().map((j) => ({ ...j, options: { ...j.options, headers: undefined } })));

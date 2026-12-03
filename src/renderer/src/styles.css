@@ -297,6 +297,80 @@ a:hover {
   gap: 6px;
   border-radius: 10px;
 }
+
+/* ---- V4.1: drag to reorder */
+.row.movable {
+  cursor: grab;
+}
+.row.dragging {
+  border: 2px dashed var(--line);
+  opacity: 0.45;
+}
+.row.flash {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.row.start-zone {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+.queue-section {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.queue-section > :first-child {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.drop-line {
+  position: relative;
+  height: 4px;
+  margin: 2px 0;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.drop-line::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: -4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.drop-line > span {
+  position: absolute;
+  right: 0;
+  top: -15px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accentText);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.queue-toast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--ok);
+  font-size: 13px;
+}
+.queue-toast.error {
+  border-color: var(--err);
+}
 .bar {
   height: 6px;
   border-radius: 3px;

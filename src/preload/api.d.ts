@@ -11,6 +11,8 @@ import type {
   EngineStatus,
   Job,
   JobUpdate,
+  MoveResult,
+  MoveTarget,
   ProbeResult,
   Result,
   Settings,
@@ -31,6 +33,10 @@ export interface DownloaderApi {
   cancel(id: string, deleteFiles: boolean): Promise<Result<void>>;
   retry(id: string): Promise<Result<Job>>;
   setConnections(id: string, n: number): Promise<Result<Job>>;
+  /** V4.1: drop a tile at the top (Starts now) or before another tile in Up next. */
+  move(id: string, target: MoveTarget): Promise<Result<MoveResult>>;
+  /** Undoes the last move only. */
+  undoMove(moveId: string): Promise<Result<MoveResult>>;
   clearCompleted(tab: Tab): Promise<Result<void>>;
   list(): Promise<Job[]>;
   reveal(id: string): Promise<void>;
