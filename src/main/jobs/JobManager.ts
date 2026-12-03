@@ -690,6 +690,7 @@ export class JobManager extends EventEmitter {
     }
     if (!auto) job.retries = 0;
     job.error = undefined;
+    if (!job.resumable) job.doneBytes = 0; // starts over: don't show the old progress while it waits
     this.setStatus(job, 'queued');
     await this.submit(job, { continue: job.resumable });
     this.ensurePolling();
@@ -1425,7 +1426,10 @@ export class JobManager extends EventEmitter {
     const total = Number(s.totalLength) || 0;
     const done = Number(s.completedLength) || 0;
     if (total > 0) job.totalBytes = total;
-    job.doneBytes = done;
+    // After a restart aria2 restores waiting and paused downloads from its session without reading their
+    // .aria2 control files, so it reports 0 bytes done until they start. Keep the saved progress until
+    // then; once a download runs, aria2's own count is the truth (a download that can't resume restarts at 0).
+    if (s.status === 'active' || done >= job.doneBytes) job.doneBytes = done;
     job.speed = Number(s.downloadSpeed) || 0;
     job.uploadSpeed = Number(s.uploadSpeed) || 0;
     job.eta = job.speed > 0 && total > 0 ? (total - done) / job.speed : null;
