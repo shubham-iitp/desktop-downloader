@@ -336,5 +336,6 @@ export function registerIpc(d: IpcDeps): void {
     if (w.isMaximized()) w.unmaximize();
     else w.maximize();
   });
+  handle('win:isMaximized', null, () => !!d.getWindow()?.isMaximized());
   handle('win:close', null, () => d.getWindow()?.close());
 }

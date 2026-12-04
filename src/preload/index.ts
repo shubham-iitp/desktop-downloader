@@ -40,6 +40,8 @@ const api: DownloaderApi = {
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
   minimize: () => ipcRenderer.invoke('win:minimize'),
   toggleMaximize: () => ipcRenderer.invoke('win:toggleMaximize'),
+  isMaximized: () => ipcRenderer.invoke('win:isMaximized'),
+  onMaximized: on('win:maximized'),
   closeWindow: () => ipcRenderer.invoke('win:close'),
   onUpdate: on('job:update'),
   onEngineStatus: on('engine:status'),

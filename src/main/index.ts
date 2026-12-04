@@ -308,6 +308,9 @@ function createWindow() {
 
   // The close button asks Hide to tray / Quit / Cancel (the app's own dialog) only while something is
   // downloading or waiting to; with nothing in progress it just quits.
+  // The title bar shows Maximize or Restore.
+  win.on('maximize', () => send('win:maximized', true));
+  win.on('unmaximize', () => send('win:maximized', false));
   win.on('close', (e) => {
     if (quitting) return; // explicit quit: no prompt
     e.preventDefault();

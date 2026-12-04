@@ -62,6 +62,8 @@ export interface DownloaderApi {
   toggleMaximize(): Promise<void>;
   closeWindow(): Promise<void>;
   onUpdate(cb: (u: JobUpdate[]) => void): () => void;
+  isMaximized(): Promise<boolean>;
+  onMaximized(cb: (on: boolean) => void): () => void;
   onEngineStatus(cb: (s: EngineStatus) => void): () => void;
   onCommand(cb: (c: AppCommand) => void): () => void;
 

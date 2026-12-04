@@ -151,6 +151,12 @@ export const WinMax = () => (
     <rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" />
   </svg>
 );
+/** Restore: two overlapping squares, shown while the window is maximized. */
+export const WinRestore = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+    <path d="M2.5 2.5V0.5h7v7h-2M0.5 2.5h7v7h-7z" fill="none" stroke="currentColor" />
+  </svg>
+);
 export const WinClose = ({ w = 1 }: { w?: number }) => (
   <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
     <path d="M0 0l10 10M10 0 0 10" stroke="currentColor" strokeWidth={w} />

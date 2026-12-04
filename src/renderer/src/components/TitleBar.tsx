@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react';
-import { CollapseLines, Gear, Logo, WinClose, WinMax, WinMin } from '../icons';
+import { useCallback, useEffect, useState } from 'react';
+import { CollapseLines, Gear, Logo, WinClose, WinMax, WinMin, WinRestore } from '../icons';
 import { useDismiss } from '../hooks';
 
 interface Props {
@@ -16,6 +16,12 @@ interface Props {
 /** Custom title bar from the design: logo, File menu, Settings, window controls. */
 export function TitleBar({ isMac, title, withFileMenu, onSettings, onOpenTorrent, collapsed = false, onToggleCollapsed }: Props) {
   const [fileOpen, setFileOpen] = useState(false);
+  const [maxed, setMaxed] = useState(false);
+  useEffect(() => {
+    if (isMac) return;
+    void window.dl.isMaximized().then(setMaxed);
+    return window.dl.onMaximized(setMaxed);
+  }, [isMac]);
   const close = useCallback(() => setFileOpen(false), []);
   const ref = useDismiss<HTMLDivElement>(fileOpen, close);
 
@@ -100,8 +106,8 @@ export function TitleBar({ isMac, title, withFileMenu, onSettings, onOpenTorrent
             <button aria-label="Minimize" onClick={() => void window.dl.minimize()}>
               <WinMin />
             </button>
-            <button aria-label="Maximize" onClick={() => void window.dl.toggleMaximize()}>
-              <WinMax />
+            <button aria-label={maxed ? 'Restore' : 'Maximize'} title={maxed ? 'Restore' : 'Maximize'} onClick={() => void window.dl.toggleMaximize()}>
+              {maxed ? <WinRestore /> : <WinMax />}
             </button>
             <button className="close" aria-label="Close window" title="Close" onClick={() => void window.dl.closeWindow()}>
               <WinClose />
