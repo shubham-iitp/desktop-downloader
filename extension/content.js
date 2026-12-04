@@ -55,6 +55,19 @@
   });
   void loadConnection();
 
+  // ---------------------------------------------------------------- Alt-click: the browser keeps it
+
+  // Holding Alt while clicking a link lets the browser download that file itself (V5.1).
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (!e.altKey) return;
+      const a = e.composedPath().find((el) => el instanceof HTMLAnchorElement && el.href);
+      if (a) void chrome.runtime.sendMessage({ type: 'altClick', url: a.href }).catch(() => {});
+    },
+    true
+  );
+
   // ---------------------------------------------------------------- spotting playback
 
   const isVideo = (el) => el instanceof HTMLVideoElement;

@@ -17,6 +17,7 @@ import { getDefaults, setDefaults } from './defaults';
 import type { TelegramService } from './telegram/service';
 import type { Updates } from './updates';
 import type { ExtensionState } from './extension/state';
+import type { BrowserDownloads } from './extension/downloads';
 
 export interface IpcDeps {
   jobs: JobManager;
@@ -27,6 +28,7 @@ export interface IpcDeps {
   telegram: TelegramService;
   updates: Updates;
   extension: ExtensionState;
+  browserDl: BrowserDownloads;
   openBrowserPage: (exe: string, url: string) => void;
   getWindow: () => BrowserWindow | undefined;
   onCloseChoice: (choice: CloseChoice) => void;
@@ -54,6 +56,8 @@ const addSchema = z
     size: z.number().nonnegative().nullable().optional(),
     force: z.boolean().optional(),
     media: z.object({ sessionId: z.string().uuid(), itemId: z.string().max(32), quality: z.string().max(32) }).strict().optional(),
+    /** V5.1: a row of the "Download from your browser" popup; the URL and cookies stay in the main process. */
+    browserDl: z.object({ itemId: z.string().uuid() }).strict().optional(),
     options: z
       .object({
         connections: z.number().int().min(1).max(200).optional(),
@@ -128,7 +132,23 @@ export function registerIpc(d: IpcDeps): void {
     })
   );
   handle('job:add', z.tuple([addSchema]), (req) =>
-    wrap(() => {
+    wrap(async () => {
+      if (req.browserDl) {
+        const b = d.browserDl.get(req.browserDl.itemId);
+        if (!b) throw new AppError('PROBE_FAILED', 'This download is no longer in the list.');
+        const job = await d.jobs.add({
+          url: b.url,
+          kind: 'file',
+          dir: req.dir,
+          filename: b.item.name,
+          resumable: b.item.resumable ?? undefined,
+          size: b.item.size ?? undefined,
+          force: req.force,
+          options: b.headers.length ? { headers: b.headers } : {}
+        });
+        d.browserDl.remove(req.browserDl.itemId);
+        return job;
+      }
       if (req.kind !== 'media') return d.jobs.add(req);
       // Video jobs: the URL and captured headers come from the main process's own session, never the renderer.
       const m = req.media;
@@ -284,6 +304,16 @@ export function registerIpc(d: IpcDeps): void {
   handle('extension:openPage', z.tuple([z.enum(['chrome', 'edge', 'brave', 'vivaldi', 'chromium'])]), (b) =>
     d.extension.openPage(b, d.openBrowserPage)
   );
+  handle(
+    'extension:setCapture',
+    z.tuple([z.object({ captureDownloads: z.boolean().optional(), captureTypes: z.array(z.string().max(20)).max(200).optional() }).strict()]),
+    async (patch) => {
+      d.extension.setCapture(patch);
+      return d.extension.status();
+    }
+  );
+  handle('bdl:list', null, () => d.browserDl.list());
+  handle('bdl:close', null, () => d.browserDl.clear());
   handle('extension:openFolder', null, async () => {
     const st = await d.extension.status();
     await shell.openPath(st.folder);

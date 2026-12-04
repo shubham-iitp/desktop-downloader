@@ -168,6 +168,8 @@ export interface AddJobRequest {
   force?: boolean;
   /** kind 'media': the popup row and quality. The main process looks up the URL and headers itself. */
   media?: { sessionId: string; itemId: string; quality: string };
+  /** V5.1: a row of the "Download from your browser" popup (URL and cookies stay in the main process). */
+  browserDl?: { itemId: string };
 }
 
 // ---------------------------------------------------------------- V2: video capture
@@ -585,6 +587,32 @@ export interface ExtensionStatus {
   /** The extension version this app ships (always the app's version). */
   version: string;
   browsers: ExtensionBrowser[];
+  /** V5.1: take over browser downloads of these file types (synced through extension.json). */
+  captureDownloads: boolean;
+  captureTypes: string[];
+}
+
+export const DEFAULT_CAPTURE_TYPES = ['mp4', 'mkv', 'webm', 'mov', 'avi', 'mp3', 'm4a', 'flac', 'zip', 'rar', '7z', 'iso', 'exe', 'msi', 'dmg', 'pkg', 'deb', 'apk'];
+
+export type BrowserDownloadType = 'video' | 'audio' | 'archive' | 'installer' | 'other';
+
+/** V5.1: one download taken over from a browser, in the "Download from your browser" popup. */
+export interface BrowserDownloadItem {
+  id: string;
+  name: string;
+  type: BrowserDownloadType;
+  size: number | null;
+  /** The page the download started from (its site), else the file's host. */
+  site: string;
+  mime?: string;
+  /** null while checking, or when the check failed. */
+  resumable: boolean | null;
+  /** The link is being checked with the browser's cookies. */
+  checking: boolean;
+  /** The check failed: what the browser reported is shown, with this note. */
+  note?: string;
+  browserName: string;
+  at: number;
 }
 
 /** The extension's settings page › Updates: the app's update status in one line. */

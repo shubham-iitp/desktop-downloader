@@ -100,7 +100,7 @@ export function SettingsView({ settings: s, update, section, setSection, engine,
             {section === 'downloads' && <Downloads s={s} update={update} />}
             {section === 'engine' && <Engine s={s} update={update} engine={engine} />}
             {section === 'capture' && <Capture s={s} update={update} />}
-            {section === 'extension' && <ExtensionSection />}
+            {section === 'extension' && <ExtensionSection s={s} />}
             {section === 'telegram' && <TelegramSettings s={s} update={update} tg={tg} onOpenTelegram={onOpenTelegram} />}
             {section === 'appearance' && <Appearance s={s} update={update} />}
             {section === 'updates' && <UpdatesSection s={s} update={update} upd={upd} engine={engine} running={runningDownloads} />}

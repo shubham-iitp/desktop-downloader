@@ -1,5 +1,6 @@
 import type {
   AddJobRequest,
+  BrowserDownloadItem,
   AppCommand,
   AppInfo,
   Browser,
@@ -124,6 +125,12 @@ export interface DownloaderApi {
   extensionOpenPage(browserId: string): Promise<boolean>;
   extensionOpenFolder(): Promise<void>;
   onExtension(cb: (s: ExtensionStatus) => void): () => void;
+  extensionSetCapture(patch: { captureDownloads?: boolean; captureTypes?: string[] }): Promise<ExtensionStatus>;
+  // V5.1: downloads taken over from browsers
+  bdlList(): Promise<BrowserDownloadItem[]>;
+  /** Closing the popup: rows not added are dropped. */
+  bdlClose(): Promise<void>;
+  onBdl(cb: (list: BrowserDownloadItem[]) => void): () => void;
 }
 
 declare global {

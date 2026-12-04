@@ -99,7 +99,7 @@ describe('extension lib (service worker)', () => {
     });
     expect(msg.video.src).toBeNull(); // blob: URLs mean nothing outside the page
     const calls: unknown[] = [];
-    const h = { hello() {}, settingsChanged() {}, capture: (m: unknown) => calls.push(m), updates: async () => ({}) };
+    const h = { hello() {}, settingsChanged() {}, capture: (m: unknown) => calls.push(m), browserDownload() {}, updates: async () => ({}) };
     const r = await handleLine(JSON.stringify({ secret: 's'.repeat(64), msg: { ...msg, browser: 'brave' } }), 's'.repeat(64), h);
     expect(r).toMatchObject({ ok: true, status: 'accepted' });
     await new Promise((res) => setImmediate(res));
@@ -109,7 +109,7 @@ describe('extension lib (service worker)', () => {
 
 describe('the app end of the pipe', () => {
   const secret = 'a'.repeat(64);
-  const h = { hello: vi.fn(), settingsChanged: vi.fn(), capture: vi.fn(), updates: vi.fn(async () => ({ line: 'ok' })) };
+  const h = { hello: vi.fn(), settingsChanged: vi.fn(), capture: vi.fn(), browserDownload: vi.fn(), updates: vi.fn(async () => ({ line: 'ok' })) };
   it('refuses a wrong secret', async () => {
     expect(await handleLine(JSON.stringify({ secret: 'b'.repeat(64), msg: { v: 1, id: '1', type: 'hello' } }), secret, h)).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
     expect(await handleLine('nope', secret, h)).toMatchObject({ ok: false, error: { code: 'BAD_MESSAGE' } });
@@ -243,5 +243,106 @@ describe('a video in an embedded player', () => {
     expect(u.groups![0]).toMatchObject({ site: 'drama.example', title: 'Episode 24 English Sub' });
     expect(u.items).toHaveLength(1);
     expect(u.items[0]).toMatchObject({ title: 'Episode 24 English Sub', source: 'drama.example/episode-24' });
+  });
+});
+
+describe('taking over browser downloads (V5.1)', async () => {
+  const { BrowserDownloads, cookieMatches, headerLines, typeOf } = await import('../src/main/extension/downloads');
+  const { cleanTypes } = await import('../src/main/extension/state');
+  const on = { enabled: true, captureDownloads: true, captureTypes: lib.DEFAULT_CAPTURE_TYPES };
+  const dl = { url: 'https://github.com/x/releases/download/v1/setup.exe', finalUrl: 'https://objects.githubusercontent.com/setup.exe', filename: 'C:\\Users\\me\\Downloads\\Setup.EXE', incognito: false, state: 'in_progress' };
+
+  it('takes over listed types and leaves the rest to the browser', () => {
+    expect(lib.fileExt('C:\\a\\b\\Movie.MKV')).toBe('mkv');
+    expect(lib.takeoverSkip(dl, on)).toBe('');
+    expect(lib.takeoverSkip({ ...dl, filename: 'report.pdf' }, on)).toBe('type');
+    expect(lib.takeoverSkip(dl, { ...on, captureDownloads: false })).toBe('off');
+    expect(lib.takeoverSkip(dl, { ...on, enabled: false })).toBe('off');
+    expect(lib.takeoverSkip({ ...dl, url: 'blob:https://site.com/1', finalUrl: 'blob:https://site.com/1' }, on)).toBe('local');
+    expect(lib.takeoverSkip({ ...dl, url: 'data:application/zip;base64,AA', finalUrl: '' }, on)).toBe('local');
+    expect(lib.takeoverSkip({ ...dl, incognito: true }, on)).toBe('incognito');
+    expect(lib.takeoverSkip({ ...dl, byExtensionId: 'abc' }, on)).toBe('extension');
+    expect(lib.takeoverSkip(dl, on, { alt: new Set([dl.url]), post: new Set() })).toBe('alt');
+    expect(lib.takeoverSkip(dl, on, { alt: new Set(), post: new Set([dl.url]) })).toBe('post');
+    expect(lib.takeoverSkip({ ...dl, state: 'complete' }, on)).toBe('done');
+  });
+
+  it('sends what the app accepts', async () => {
+    const msg = lib.browserDownloadPayload({
+      id: 'd1',
+      item: { ...dl, mime: 'application/x-msdownload', totalBytes: 148e6, referrer: 'https://github.com/x/releases' },
+      tab: { url: 'https://github.com/x/releases', title: 'Releases' },
+      cookies: [{ name: 'gh', value: '1', domain: '.githubusercontent.com', path: '/', expires: 0, secure: true }],
+      userAgent: 'UA'
+    });
+    expect(msg.download).toMatchObject({ filename: 'Setup.EXE', size: 148e6, tabUrl: 'https://github.com/x/releases' });
+    expect(msg.headers).toEqual({ referer: 'https://github.com/x/releases', 'user-agent': 'UA' });
+    const got: unknown[] = [];
+    const h = { hello() {}, settingsChanged() {}, capture() {}, browserDownload: (m: unknown) => got.push(m), updates: async () => ({}) };
+    expect(await handleLine(JSON.stringify({ secret: 'c'.repeat(64), msg: { ...msg, browser: 'edge' } }), 'c'.repeat(64), h)).toMatchObject({ ok: true, status: 'accepted' });
+    await new Promise((r) => setImmediate(r));
+    expect(got).toHaveLength(1);
+    // Not a web link: refused, so the browser keeps the download.
+    const bad = { ...msg, download: { ...msg.download, finalUrl: 'file:///C:/x.exe' } };
+    expect(await handleLine(JSON.stringify({ secret: 'c'.repeat(64), msg: bad }), 'c'.repeat(64), h)).toMatchObject({ ok: false });
+  });
+
+  it('sends only the cookies that belong to the file', () => {
+    expect(cookieMatches({ domain: '.example.com', path: '/', secure: true }, 'https://dl.example.com/a.zip')).toBe(true);
+    expect(cookieMatches({ domain: 'example.com', path: '/files', secure: false }, 'https://example.com/files/a.zip')).toBe(true);
+    expect(cookieMatches({ domain: 'example.com', path: '/files', secure: false }, 'https://example.com/filesx/a.zip')).toBe(false);
+    expect(cookieMatches({ domain: '.example.com', path: '/', secure: true }, 'http://example.com/a.zip')).toBe(false);
+    expect(cookieMatches({ domain: 'notexample.com', path: '/', secure: false }, 'https://example.com/a.zip')).toBe(false);
+    const lines = headerLines({
+      v: 1,
+      id: 'x',
+      type: 'browserDownload',
+      download: { url: 'https://example.com/a.zip', finalUrl: 'https://dl.example.com/a.zip', filename: 'a.zip' },
+      headers: { referer: 'https://example.com/', 'user-agent': 'UA' },
+      cookies: [
+        { name: 's', value: '1', domain: '.example.com', path: '/', expires: 0, secure: true },
+        { name: 'other', value: '2', domain: 'tracker.net', path: '/', expires: 0, secure: false }
+      ]
+    });
+    expect(lines).toEqual(['Referer: https://example.com/', 'User-Agent: UA', 'Cookie: s=1']);
+  });
+
+  it('lists each download once, checks it, and keeps the browser’s details when the check fails', async () => {
+    const probe = vi.fn(async (url: string) =>
+      url.includes('ok') ? { kind: 'http' as const, url, filename: 'a.zip', size: 2048, resumable: true } : { kind: 'http' as const, url, filename: '', resumable: false, error: { code: 'HTTP_ERROR' as const, message: 'Forbidden', status: 403 } }
+    );
+    const b = new BrowserDownloads(probe as never);
+    const base = { v: 1 as const, id: 'x', type: 'browserDownload' as const, browser: 'brave' as const, headers: {}, cookies: [] };
+    b.add({ ...base, download: { url: 'https://a.com/ok.zip', finalUrl: 'https://a.com/ok.zip', filename: 'ok.zip', tabUrl: 'https://www.a.com/page' } });
+    b.add({ ...base, download: { url: 'https://a.com/ok.zip', finalUrl: 'https://a.com/ok.zip', filename: 'ok.zip' } });
+    b.add({ ...base, download: { url: 'https://b.com/no.exe', finalUrl: 'https://b.com/no.exe', filename: 'no.exe', size: 99 } });
+    expect(b.list().map((x) => [x.name, x.type, x.checking, x.site, x.browserName])).toEqual([
+      ['ok.zip', 'archive', true, 'a.com', 'Brave'],
+      ['no.exe', 'installer', true, 'b.com', 'Brave']
+    ]);
+    await new Promise((r) => setTimeout(r, 10));
+    const [ok, no] = b.list();
+    expect(ok).toMatchObject({ checking: false, size: 2048, resumable: true });
+    expect(no).toMatchObject({ checking: false, size: 99, resumable: null });
+    expect(no.note).toMatch(/hold Alt/);
+    expect(b.get(ok.id)?.url).toBe('https://a.com/ok.zip');
+    b.remove(ok.id);
+    expect(b.list()).toHaveLength(1);
+    b.clear();
+    expect(b.list()).toHaveLength(0);
+    expect(typeOf('a.flac')).toBe('audio');
+    expect(typeOf('notes.txt')).toBe('other');
+  });
+
+  it('keeps the type list clean and syncs the switch through extension.json', async () => {
+    expect(cleanTypes(['.MP4', 'mp4', ' zip ', 'bad type', '..7z', 5])).toEqual(['mp4', 'zip', '7z', '5']);
+    const dir = path.join(tmp, 'cap-state');
+    fs.mkdirSync(dir, { recursive: true });
+    const st = new ExtensionState(dir, '0.5.1', async () => []);
+    expect((await st.status()).captureTypes).toEqual(lib.DEFAULT_CAPTURE_TYPES);
+    st.setCapture({ captureDownloads: false, captureTypes: ['epub', 'MP4'] });
+    const f = JSON.parse(fs.readFileSync(path.join(dir, 'extension.json'), 'utf8'));
+    expect(f).toMatchObject({ enabled: true, captureDownloads: false, captureTypes: ['epub', 'mp4'] });
+    expect(f.changedAt).toBeGreaterThan(0);
   });
 });

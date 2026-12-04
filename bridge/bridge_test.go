@@ -116,6 +116,24 @@ func TestSetEnabledKeepsOtherFields(t *testing.T) {
 	}
 }
 
+func TestSetSettingsCaptureSwitch(t *testing.T) {
+	dir, b := setup(t)
+	_ = os.WriteFile(filepath.Join(dir, "extension.json"), []byte(`{"enabled":true,"changedAt":5,"captureTypes":["mp4"]}`), 0o600)
+	r := b.Handle(map[string]any{"v": 1.0, "id": "1", "type": "setSettings", "patch": map[string]any{"captureDownloads": false}})
+	if r["ok"] != true || r["captureDownloads"] != false || r["enabled"] != true {
+		t.Fatalf("setSettings reply: %v", r)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "extension.json"))
+	if !bytes.Contains(raw, []byte(`"captureTypes"`)) || !bytes.Contains(raw, []byte(`"captureDownloads": false`)) {
+		t.Fatalf("file: %s", raw)
+	}
+	// The type list is the app's to change; other keys are refused.
+	r = b.Handle(map[string]any{"v": 1.0, "id": "2", "type": "setSettings", "patch": map[string]any{"captureTypes": []any{"exe"}}})
+	if r["ok"] != false {
+		t.Fatalf("captureTypes accepted: %v", r)
+	}
+}
+
 func TestHelloRecordsBrowser(t *testing.T) {
 	dir, b := setup(t)
 	r := b.Handle(map[string]any{"v": 1.0, "id": "h", "type": "hello", "extVersion": "0.5.0"})

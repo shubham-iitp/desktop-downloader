@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ExtensionBrowser, ExtensionStatus } from '@shared/types';
+import { DEFAULT_CAPTURE_TYPES, type ExtensionBrowser, type ExtensionStatus } from '@shared/types';
 import { compareVersions } from '@shared/updates';
 import { bridgeDir, extensionDir } from './setup';
 
@@ -22,6 +22,8 @@ interface Seen {
 export interface ExtensionSettingsFile {
   enabled: boolean;
   changedAt: number;
+  captureDownloads: boolean;
+  captureTypes: string[];
   [k: string]: unknown;
 }
 
@@ -52,15 +54,33 @@ export class ExtensionState extends EventEmitter {
   read(): ExtensionSettingsFile {
     try {
       const v = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<ExtensionSettingsFile>;
-      return { ...v, enabled: v.enabled !== false, changedAt: typeof v.changedAt === 'number' ? v.changedAt : 0 };
+      return {
+        ...v,
+        enabled: v.enabled !== false,
+        changedAt: typeof v.changedAt === 'number' ? v.changedAt : 0,
+        captureDownloads: v.captureDownloads !== false,
+        captureTypes: cleanTypes(v.captureTypes) ?? [...DEFAULT_CAPTURE_TYPES]
+      };
     } catch {
-      return { enabled: true, changedAt: 0 };
+      return { enabled: true, changedAt: 0, captureDownloads: true, captureTypes: [...DEFAULT_CAPTURE_TYPES] };
     }
   }
 
   /** The app's switch: written with the time, so the latest change (app or extension) wins. */
   setEnabled(on: boolean): void {
-    const next = { ...this.read(), enabled: on, changedAt: Date.now() };
+    this.write({ enabled: on });
+  }
+
+  /** V5.1: Send browser downloads to Downloader, and the file types (edited only in the app). */
+  setCapture(patch: { captureDownloads?: boolean; captureTypes?: string[] }): void {
+    const p: Partial<ExtensionSettingsFile> = {};
+    if (typeof patch.captureDownloads === 'boolean') p.captureDownloads = patch.captureDownloads;
+    if (patch.captureTypes) p.captureTypes = cleanTypes(patch.captureTypes) ?? [];
+    this.write(p);
+  }
+
+  private write(p: Partial<ExtensionSettingsFile>): void {
+    const next = { ...this.read(), ...p, changedAt: Date.now() };
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
@@ -94,7 +114,8 @@ export class ExtensionState extends EventEmitter {
       const state: ExtensionBrowser['state'] = !s ? 'none' : s.version && compareVersions(s.version, this.version) < 0 ? 'old' : 'connected';
       return { id: b.id, name: b.name, page: b.page, devHint: b.devHint, state, version: s?.version || undefined, lastSeen: s?.at };
     });
-    return { supported, enabled: this.read().enabled, folder: extensionDir(this.userData), version: this.version, browsers };
+    const f = this.read();
+    return { supported, enabled: f.enabled, folder: extensionDir(this.userData), version: this.version, browsers, captureDownloads: f.captureDownloads, captureTypes: f.captureTypes };
   }
 
   /** The browser's own extensions page, opened in that browser. */
@@ -135,4 +156,15 @@ export class ExtensionState extends EventEmitter {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.emit('change'), 150);
   }
+}
+
+/** Lower-case extensions without the dot, letters and digits only, no repeats; undefined if not a list. */
+export function cleanTypes(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: string[] = [];
+  for (const x of v) {
+    const t = String(x).trim().toLowerCase().replace(/^\.+/, '');
+    if (/^[a-z0-9]{1,10}$/.test(t) && !out.includes(t)) out.push(t);
+  }
+  return out.slice(0, 200);
 }

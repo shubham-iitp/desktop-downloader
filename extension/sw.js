@@ -1,7 +1,12 @@
 // Service worker: records each tab's media requests, talks to the app through the native helper,
 // and keeps the settings the content scripts read (chrome.storage.local).
 import {
+  DEFAULT_CAPTURE_TYPES,
+  HANDOFF_TIMEOUT_MS,
   HOST,
+  RECENT_MS,
+  browserDownloadPayload,
+  takeoverSkip,
   PROTOCOL,
   SEND_TIMEOUT_MS,
   capturePayload,
@@ -22,14 +27,14 @@ let seq = 0;
 
 // ---------------------------------------------------------------- settings and status
 
-/** storage.local: { enabled, changedAt, hiddenSites: string[], status: {...} } */
+/** storage.local: { enabled, changedAt, captureDownloads, captureTypes, hiddenSites: string[], status: {...} } */
 async function local() {
-  return chrome.storage.local.get({ enabled: true, changedAt: 0, hiddenSites: [], status: null });
+  return chrome.storage.local.get({ enabled: true, changedAt: 0, captureDownloads: true, captureTypes: DEFAULT_CAPTURE_TYPES, hiddenSites: [], status: null });
 }
 
-function native(msg) {
+function native(msg, timeout = SEND_TIMEOUT_MS) {
   return new Promise((resolve) => {
-    const t = setTimeout(() => resolve({ ok: false, error: { code: 'NO_ANSWER', message: 'Couldn’t open Downloader.' } }), SEND_TIMEOUT_MS);
+    const t = setTimeout(() => resolve({ ok: false, error: { code: 'NO_ANSWER', message: 'Couldn’t open Downloader.' } }), timeout);
     try {
       chrome.runtime.sendNativeMessage(HOST, { v: PROTOCOL, id: `${Date.now()}-${++seq}`, ...msg }, (reply) => {
         clearTimeout(t);
@@ -50,7 +55,11 @@ function native(msg) {
 async function adoptSettings(r) {
   if (!r?.ok) return;
   const s = await local();
-  if ((r.changedAt ?? 0) > s.changedAt) await chrome.storage.local.set({ enabled: r.enabled !== false, changedAt: r.changedAt });
+  const next = {};
+  if ((r.changedAt ?? 0) > s.changedAt) Object.assign(next, { enabled: r.enabled !== false, captureDownloads: r.captureDownloads !== false, changedAt: r.changedAt });
+  // The file-type list is edited only in the app: always take its copy.
+  if (Array.isArray(r.captureTypes) && r.captureTypes.join() !== s.captureTypes.join()) next.captureTypes = r.captureTypes;
+  if (Object.keys(next).length) await chrome.storage.local.set(next);
 }
 
 /** hello + settings: on browser start, install, every few minutes and when the settings page opens. */
@@ -86,9 +95,11 @@ const filter = { urls: ['http://*/*', 'https://*/*'] };
 
 chrome.webRequest.onBeforeRequest.addListener(
   (d) => {
+    // A form submission that turns into a download is left to the browser (it can't be repeated).
+    if (d.method && d.method !== 'GET') recent(postUrls, d.url);
     if (d.type === 'main_frame' && d.tabId >= 0) void chrome.storage.session.remove(logKey(d.tabId));
   },
-  { ...filter, types: ['main_frame'] }
+  { ...filter, types: ['main_frame', 'sub_frame'] }
 );
 
 chrome.webRequest.onSendHeaders.addListener(
@@ -121,6 +132,64 @@ chrome.webRequest.onResponseStarted.addListener(
 );
 chrome.webRequest.onErrorOccurred.addListener((d) => pending.delete(d.requestId), filter);
 chrome.tabs.onRemoved.addListener((tabId) => void chrome.storage.session.remove(logKey(tabId)));
+
+// ---------------------------------------------------------------- V5.1: taking over browser downloads
+
+/** URL → time: links Alt-clicked (the browser keeps those) and form submissions, just now. */
+const altUrls = new Map();
+const postUrls = new Map();
+function recent(map, url) {
+  const now = Date.now();
+  map.set(url, now);
+  for (const [k, t] of map) if (now - t > RECENT_MS) map.delete(k);
+}
+const fresh = (map) => new Set([...map].filter(([, t]) => Date.now() - t <= RECENT_MS).map(([k]) => k));
+/** Downloads being handed over, so the browser's own events for them are ignored. */
+const handing = new Set();
+
+chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  suggest(); // never hold the browser up: the file name stays as the browser chose it
+  void takeOver(item);
+});
+
+async function takeOver(item) {
+  if (handing.has(item.id)) return;
+  const s = await local();
+  const why = takeoverSkip(item, s, { alt: fresh(altUrls), post: fresh(postUrls) });
+  if (why) return;
+  handing.add(item.id);
+  try {
+    await chrome.downloads.pause(item.id).catch(() => {});
+    // A small file can finish before the pause lands: then the browser has it and we stay out.
+    const [now] = await chrome.downloads.search({ id: item.id });
+    if (!now || now.state !== 'in_progress') return;
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    const page = tab && item.referrer && sameSite(tab.url, item.referrer) ? tab : undefined;
+    const urls = [...new Set([item.finalUrl, item.url, item.referrer].filter((u) => u && /^https?:/i.test(u)))];
+    const cookies = uniqueCookies((await Promise.all(urls.map((url) => chrome.cookies.getAll({ url }).catch(() => [])))).flat()).map(toAppCookie);
+    const payload = browserDownloadPayload({ id: `${Date.now()}-${++seq}`, item: now, tab: page, cookies, userAgent: navigator.userAgent });
+    const r = await native(payload, HANDOFF_TIMEOUT_MS);
+    if (r.ok) {
+      await chrome.downloads.cancel(item.id).catch(() => {});
+      await chrome.downloads.erase({ id: item.id }).catch(() => {});
+    } else {
+      // Not handed over: the browser finishes it, nothing is lost.
+      await chrome.downloads.resume(item.id).catch(() => {});
+      if (r.error?.code === 'NOT_CONNECTED') await chrome.storage.local.set({ status: { ok: false, error: 'NOT_CONNECTED', at: Date.now() } });
+    }
+  } finally {
+    handing.delete(item.id);
+  }
+}
+
+function sameSite(a, b) {
+  try {
+    const h = (u) => new URL(u).hostname.replace(/^www\./, '');
+    return h(a) === h(b);
+  } catch {
+    return false;
+  }
+}
 
 // ---------------------------------------------------------------- messages from pages and settings
 
@@ -165,6 +234,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'reload':
         setTimeout(() => chrome.runtime.reload(), 50);
         return { ok: true };
+      case 'altClick':
+        // Alt+click on a link: the browser downloads it itself (tech doc: Hold Alt while clicking).
+        if (typeof msg.url === 'string') recent(altUrls, msg.url);
+        return { ok: true };
+      case 'setCapture': {
+        const changedAt = Date.now();
+        await chrome.storage.local.set({ captureDownloads: !!msg.on, changedAt });
+        await adoptSettings(await native({ type: 'setSettings', patch: { captureDownloads: !!msg.on } }));
+        return { ok: true };
+      }
       case 'updates':
         // Settings page › Updates: the app runs its own update check (V4) and reports back.
         return native({ type: 'updates', action: msg.action });

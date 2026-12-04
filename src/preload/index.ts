@@ -86,7 +86,11 @@ const api: DownloaderApi = {
   extensionSetEnabled: (on) => ipcRenderer.invoke('extension:setEnabled', on),
   extensionOpenPage: (b) => ipcRenderer.invoke('extension:openPage', b),
   extensionOpenFolder: () => ipcRenderer.invoke('extension:openFolder'),
-  onExtension: on('extension:status')
+  onExtension: on('extension:status'),
+  extensionSetCapture: (patch) => ipcRenderer.invoke('extension:setCapture', patch),
+  bdlList: () => ipcRenderer.invoke('bdl:list'),
+  bdlClose: () => ipcRenderer.invoke('bdl:close'),
+  onBdl: on('bdl:update')
 };
 
 contextBridge.exposeInMainWorld('dl', api);

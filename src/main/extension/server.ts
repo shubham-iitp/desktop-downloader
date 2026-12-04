@@ -63,6 +63,30 @@ export const captureSchema = z
   .strip();
 export type CaptureMessage = z.infer<typeof captureSchema>;
 
+/** V5.1: a browser download taken over (tech doc: Capturing browser downloads). */
+export const browserDownloadSchema = z
+  .object({
+    v: z.literal(1),
+    id: str(100),
+    type: z.literal('browserDownload'),
+    browser: browserId,
+    download: z
+      .object({
+        url: httpUrl,
+        finalUrl: httpUrl,
+        filename: str(1024).default(''),
+        mime: str(200).optional(),
+        size: z.number().nonnegative().optional(),
+        tabUrl: httpUrl.optional(),
+        tabTitle: str(1000).optional()
+      })
+      .strip(),
+    headers: z.object({ referer: str(16_384).optional(), 'user-agent': str(1000).optional() }).strip().default({}),
+    cookies: z.array(cookie).max(2000).default([])
+  })
+  .strip();
+export type BrowserDownloadMessage = z.infer<typeof browserDownloadSchema>;
+
 const helloSchema = z.object({ v: z.literal(1), id: str(100), type: z.literal('hello'), browser: browserId, extVersion: str(40).optional() }).strip();
 const updatesSchema = z
   .object({ v: z.literal(1), id: str(100), type: z.literal('updates'), browser: browserId, action: z.enum(['check', 'status', 'download', 'restart']) })
@@ -72,6 +96,7 @@ export interface BridgeHandlers {
   hello(browser: string | undefined, extVersion: string | undefined): void;
   settingsChanged(): void;
   capture(msg: CaptureMessage): void;
+  browserDownload(msg: BrowserDownloadMessage): void;
   updates(action: 'check' | 'status' | 'download' | 'restart'): Promise<unknown>;
 }
 
@@ -108,6 +133,12 @@ export async function handleLine(line: string, secret: string, h: BridgeHandlers
       if (!m.success) return bad(m.error.issues[0]?.message ?? 'Bad capture');
       // Answered at once; the popup fills in as the scans finish.
       setImmediate(() => h.capture(m.data));
+      return { v: 1, id, ok: true, status: 'accepted' };
+    }
+    case 'browserDownload': {
+      const m = browserDownloadSchema.safeParse(msg);
+      if (!m.success) return bad(m.error.issues[0]?.message ?? 'Bad download');
+      setImmediate(() => h.browserDownload(m.data));
       return { v: 1, id, ok: true, status: 'accepted' };
     }
     case 'updates': {

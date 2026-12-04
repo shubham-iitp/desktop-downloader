@@ -140,3 +140,62 @@ export function capturePayload({ id, tab, frameUrl, video, streams, cookies }) {
     cookies
   };
 }
+
+// ---------------------------------------------------------------- V5.1: taking over browser downloads
+
+/** File types taken over by default (the app's Settings › Browser extension edits the list). */
+export const DEFAULT_CAPTURE_TYPES = ['mp4', 'mkv', 'webm', 'mov', 'avi', 'mp3', 'm4a', 'flac', 'zip', 'rar', '7z', 'iso', 'exe', 'msi', 'dmg', 'pkg', 'deb', 'apk'];
+/** A paused browser download waits this long for the app before the browser finishes it itself. */
+export const HANDOFF_TIMEOUT_MS = 25_000;
+/** An Alt-click or a form submission counts for the download that follows within this time. */
+export const RECENT_MS = 15_000;
+
+/** "Setup.EXE" → "exe"; "" when there's no extension. */
+export function fileExt(name = '') {
+  const base = String(name).split(/[\\/]/).pop() || '';
+  const m = /\.([a-z0-9]{1,10})$/i.exec(base);
+  return m ? m[1].toLowerCase() : '';
+}
+
+/**
+ * Why a browser download stays in the browser, or '' to take it over.
+ * d: { url, finalUrl, filename, incognito, byExtensionId, state }
+ * s: { enabled, captureDownloads, captureTypes }
+ * recent: { alt: Set<string>, post: Set<string> } URLs Alt-clicked / submitted by a form just now.
+ */
+export function takeoverSkip(d, s, recent = { alt: new Set(), post: new Set() }) {
+  if (!s.enabled || s.captureDownloads === false) return 'off';
+  const types = Array.isArray(s.captureTypes) ? s.captureTypes : DEFAULT_CAPTURE_TYPES;
+  if (!types.includes(fileExt(d.filename))) return 'type';
+  const url = d.finalUrl || d.url || '';
+  if (!/^https?:/i.test(url) || !/^https?:/i.test(d.url || url)) return 'local'; // blob:, data:, file:
+  if (d.incognito) return 'incognito';
+  if (d.byExtensionId) return 'extension';
+  if (recent.alt.has(d.url) || recent.alt.has(url)) return 'alt';
+  if (recent.post.has(d.url) || recent.post.has(url)) return 'post';
+  if (d.state && d.state !== 'in_progress') return 'done';
+  return '';
+}
+
+/** The browserDownload message (tech doc: Capturing browser downloads). */
+export function browserDownloadPayload({ id, item, tab, cookies, userAgent }) {
+  const headers = {};
+  if (item.referrer && /^https?:/i.test(item.referrer)) headers.referer = item.referrer;
+  if (userAgent) headers['user-agent'] = userAgent;
+  return {
+    v: PROTOCOL,
+    id,
+    type: 'browserDownload',
+    download: {
+      url: item.url,
+      finalUrl: item.finalUrl || item.url,
+      filename: String(item.filename || '').split(/[\\/]/).pop(),
+      mime: item.mime || undefined,
+      size: item.totalBytes > 0 ? item.totalBytes : item.fileSize > 0 ? item.fileSize : undefined,
+      tabUrl: tab?.url && /^https?:/i.test(tab.url) ? tab.url : headers.referer,
+      tabTitle: tab?.title || undefined
+    },
+    headers,
+    cookies
+  };
+}

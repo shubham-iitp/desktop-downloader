@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import type { AppInfo, CaptureUpdate, EngineStatus, Job, JobUpdate, Settings, Tab, TelegramFetchUpdate, TelegramStatus, UpdateStatus } from '@shared/types';
+import type { AppInfo, BrowserDownloadItem, CaptureUpdate, EngineStatus, Job, JobUpdate, Settings, Tab, TelegramFetchUpdate, TelegramStatus, UpdateStatus } from '@shared/types';
 import { tabOf } from '@shared/types';
 import { useResolvedTheme } from './hooks';
 import { TitleBar } from './components/TitleBar';
@@ -13,6 +13,7 @@ import { LegalNotice } from './components/LegalNotice';
 import { RemoveDialog } from './components/RemoveDialog';
 import { VideosPanel } from './components/VideosPanel';
 import { VideosPopup } from './components/VideosPopup';
+import { BrowserDownloadPopup } from './components/BrowserDownloadPopup';
 import { FirstRunDialog, FirstRunToast } from './components/FirstRun';
 import { TelegramPanel } from './components/TelegramPanel';
 import { TelegramPopup } from './components/TelegramPopup';
@@ -38,6 +39,8 @@ export function App() {
   const takeIncoming = useCallback(() => setIncoming(null), []);
   // V2: the capture session (browsing, then the "Videos found" popup), and a page to fetch again.
   const [capture, setCapture] = useState<CaptureUpdate | null>(null);
+  // V5.1: downloads taken over from browsers.
+  const [bdl, setBdl] = useState<BrowserDownloadItem[]>([]);
   // First open of a fresh install: ask about magnet links / .torrent files, then confirm.
   const [firstRun, setFirstRun] = useState<'' | 'ask' | 'done'>('');
   const [frResult, setFrResult] = useState({ torrent: false, blocked: false, torrentSupported: true });
@@ -114,6 +117,13 @@ export function App() {
       setFrResult((x) => ({ ...x, torrentSupported: d.torrentSupported }));
       setFirstRun('ask');
     });
+    void window.dl.bdlList().then(setBdl);
+    let bdlCount = 0;
+    const offBdl = window.dl.onBdl((list) => {
+      setBdl(list);
+      if (list.length > bdlCount) setView('main'); // a new download from a browser: show it, even from Settings
+      bdlCount = list.length;
+    });
     let extPages = 0;
     const offCapture = window.dl.onCapture((u) => {
       setCapture(u);
@@ -142,6 +152,7 @@ export function App() {
       offUpdate();
       offEngine();
       offCapture();
+      offBdl();
       offTg();
       offTgFetch();
       offCmd();
@@ -333,6 +344,9 @@ export function App() {
           }}
           onAdded={() => setTab('videos')}
         />
+      )}
+      {bdl.length > 0 && view === 'main' && (
+        <BrowserDownloadPopup items={bdl} settings={settings} onClose={() => void window.dl.bdlClose()} onAdded={() => setTab('normal')} />
       )}
       {tgFetch && view === 'main' && (
         <TelegramPopup

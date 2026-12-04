@@ -1,5 +1,5 @@
 // The extension's settings page (toolbar icon): connection, on/off, updates, hidden sites.
-import { connection } from './lib.js';
+import { DEFAULT_CAPTURE_TYPES, connection } from './lib.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 const $ = (id) => document.getElementById(id);
@@ -39,7 +39,30 @@ $('reload').addEventListener('click', () => void send({ type: 'reload' }));
 
 // ---------------------------------------------------------------- switch and hidden sites
 
+let cur = { enabled: true, captureDownloads: true, captureTypes: DEFAULT_CAPTURE_TYPES };
+function renderCapture() {
+  const on = cur.enabled && cur.captureDownloads !== false;
+  const c = $('capture');
+  c.setAttribute('aria-checked', String(on));
+  c.disabled = !cur.enabled;
+  const t = cur.captureTypes || [];
+  const first = t.slice(0, 3).map((x) => `.${x}`).join(', ');
+  $('cap-sub').textContent = !cur.enabled
+    ? 'Off while the Download button is switched off.'
+    : on
+      ? `${first}${t.length > 3 ? ` and ${t.length - 3} more types` : ''} open in Downloader instead of downloading here. Change the list in Downloader › Settings › Browser extension. Hold Alt while clicking to skip.`
+      : 'Off. This browser downloads every file itself.';
+}
+$('capture').addEventListener('click', () => {
+  if (!cur.enabled) return;
+  cur.captureDownloads = cur.captureDownloads === false;
+  renderCapture();
+  void send({ type: 'setCapture', on: cur.captureDownloads });
+});
+
 function renderEnabled(on) {
+  cur.enabled = on;
+  renderCapture();
   $('enabled').setAttribute('aria-checked', String(on));
   $('switch-sub').textContent = on
     ? 'Same switch as in Downloader › Settings › Browser extension. Changing it in either place changes both.'
@@ -71,13 +94,18 @@ function renderSites(list) {
   $('no-sites').hidden = list.length > 0;
 }
 
-chrome.storage.local.get({ enabled: true, hiddenSites: [], status: null }).then((s) => {
+chrome.storage.local.get({ enabled: true, captureDownloads: true, captureTypes: DEFAULT_CAPTURE_TYPES, hiddenSites: [], status: null }).then((s) => {
+  cur.captureDownloads = s.captureDownloads;
+  cur.captureTypes = s.captureTypes;
   renderEnabled(s.enabled !== false);
   renderSites(s.hiddenSites);
   renderStatus(s.status);
 });
 chrome.storage.onChanged.addListener((c, area) => {
   if (area !== 'local') return;
+  if (c.captureDownloads) cur.captureDownloads = c.captureDownloads.newValue;
+  if (c.captureTypes) cur.captureTypes = c.captureTypes.newValue || [];
+  if (c.captureDownloads || c.captureTypes) renderCapture();
   if (c.enabled) renderEnabled(c.enabled.newValue !== false);
   if (c.hiddenSites) renderSites(c.hiddenSites.newValue || []);
   if (c.status) renderStatus(c.status.newValue);

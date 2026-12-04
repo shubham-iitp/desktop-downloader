@@ -20,6 +20,8 @@ import { spawn } from 'node:child_process';
 import { bridgeDir, setupExtension } from './extension/setup';
 import { ExtensionState } from './extension/state';
 import { startBridgeServer } from './extension/server';
+import { BrowserDownloads } from './extension/downloads';
+import { probeHttp } from './probe';
 import { detectBrowsers } from './capture/browsers';
 import { extensionUpdateSummary } from '@shared/updates';
 
@@ -133,6 +135,9 @@ const extension = new ExtensionState(app.getPath('userData'), app.getVersion(), 
   detectBrowsers(settings.get().customBrowsers ?? []).then((list) => list.map((b) => ({ id: b.id, path: b.path })))
 );
 extension.on('change', () => void extension.status().then((st) => send('extension:status', st)));
+// V5.1: downloads taken over from browsers ("Download from your browser").
+const browserDl = new BrowserDownloads((url, headers) => probeHttp(url, headers));
+browserDl.on('update', (list) => send('bdl:update', list));
 
 /** Download was clicked in a browser: Downloader comes forward, above the browser, until it's used. */
 function bringForward() {
@@ -179,6 +184,10 @@ async function startExtension() {
     settingsChanged: () => extension.notify(),
     capture: (m) => {
       capture.fromExtension(m);
+      bringForward();
+    },
+    browserDownload: (m) => {
+      browserDl.add(m);
       bringForward();
     },
     updates: async (action) => {
@@ -388,6 +397,7 @@ registerIpc({
   telegram,
   updates,
   extension,
+  browserDl,
   openBrowserPage: (exe: string, url: string) => {
     spawn(exe, [url], { detached: true, stdio: 'ignore' }).on('error', (e) => log.warn('extension: opening the browser failed', e)).unref();
   },

@@ -72,6 +72,26 @@ func (b *Bridge) Handle(msg map[string]any) map[string]any {
 		// The app's switch updates at once if it's running; otherwise it reads the file on start.
 		_, _ = b.forward(map[string]any{"v": 1, "id": id, "type": "settingsChanged"}, false)
 		return b.settingsReply(id, s)
+	case "setSettings":
+		// The extension's switches: enabled, captureDownloads (V5.1). File types are set in the app.
+		patch, ok := msg["patch"].(map[string]any)
+		if !ok || len(patch) == 0 {
+			return errorReply(id, "BAD_MESSAGE", "patch must be an object")
+		}
+		s := readSettings(b.DataDir)
+		for k, v := range patch {
+			on, isBool := v.(bool)
+			if (k != "enabled" && k != "captureDownloads") || !isBool {
+				return errorReply(id, "BAD_MESSAGE", "Only enabled and captureDownloads can be set here.")
+			}
+			s[k] = on
+		}
+		s["changedAt"] = b.Now().UnixMilli()
+		if err := writeSettings(b.DataDir, s); err != nil {
+			return errorReply(id, "WRITE_FAILED", "Couldn't save the setting.")
+		}
+		_, _ = b.forward(map[string]any{"v": 1, "id": id, "type": "settingsChanged"}, false)
+		return b.settingsReply(id, s)
 	case "hello":
 		ver, _ := msg["extVersion"].(string)
 		b.recordBrowser(ver)

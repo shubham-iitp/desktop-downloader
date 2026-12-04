@@ -46,6 +46,7 @@
     "cookies",
     "nativeMessaging",
     "storage",
+    "downloads",
     "alarms"
   ],
   "host_permissions": [
