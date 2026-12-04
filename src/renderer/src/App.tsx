@@ -264,6 +264,8 @@ export function App() {
               setOpenTorrentTick((n) => n + 1);
             }}
             withFileMenu
+            collapsed={settings.collapsedQueue}
+            onToggleCollapsed={() => void updateSettings({ collapsedQueue: !settings.collapsedQueue })}
           />
           <Toolbar
             tab={tab}
@@ -275,7 +277,7 @@ export function App() {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'flex-start', padding: '20px 24px 24px' }}>
               <div style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <LegalNotice />
-                <Queue tab={tab} jobs={list} density={settings.density} parallel={settings.maxConcurrent} onRemove={(j) => setRemoveId(j.id)} onFetchAgain={fetchAgain} />
+                <Queue tab={tab} jobs={list} density={settings.density} collapsed={settings.collapsedQueue} parallel={settings.maxConcurrent} onRemove={(j) => setRemoveId(j.id)} onFetchAgain={fetchAgain} />
               </div>
               {tab === 'telegram' ? (
                 <TelegramPanel

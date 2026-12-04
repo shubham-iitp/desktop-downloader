@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Gear, Logo, WinClose, WinMax, WinMin } from '../icons';
+import { CollapseLines, Gear, Logo, WinClose, WinMax, WinMin } from '../icons';
 import { useDismiss } from '../hooks';
 
 interface Props {
@@ -8,10 +8,13 @@ interface Props {
   withFileMenu?: boolean;
   onSettings?: () => void;
   onOpenTorrent?: () => void;
+  /** V4.2: one line per download in every tab. The toggle shows only when onToggleCollapsed is given. */
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
 }
 
 /** Custom title bar from the design: logo, File menu, Settings, window controls. */
-export function TitleBar({ isMac, title, withFileMenu, onSettings, onOpenTorrent }: Props) {
+export function TitleBar({ isMac, title, withFileMenu, onSettings, onOpenTorrent, collapsed = false, onToggleCollapsed }: Props) {
   const [fileOpen, setFileOpen] = useState(false);
   const close = useCallback(() => setFileOpen(false), []);
   const ref = useDismiss<HTMLDivElement>(fileOpen, close);
@@ -62,6 +65,24 @@ export function TitleBar({ isMac, title, withFileMenu, onSettings, onOpenTorrent
         )}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingRight: isMac ? 12 : 0 }}>
+        {onToggleCollapsed && (
+          <button
+            className="btn"
+            aria-pressed={collapsed}
+            onClick={onToggleCollapsed}
+            title={collapsed ? 'Show full details for every download, in every tab' : 'One line per download, in every tab'}
+            style={{
+              height: 28,
+              padding: '0 10px',
+              fontSize: 12,
+              fontWeight: 600,
+              ...(collapsed ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : null)
+            }}
+          >
+            <CollapseLines collapsed={collapsed} />
+            {collapsed ? 'Expand' : 'Collapse'}
+          </button>
+        )}
         {onSettings && (
           <button
             className="btn"

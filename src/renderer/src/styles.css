@@ -298,6 +298,57 @@ a:hover {
   border-radius: 10px;
 }
 
+/* ---- V4.2: collapsed queue, one line per download */
+.row.one-line {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  height: 44px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  border-radius: 10px;
+}
+.one-line-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.one-line-progress {
+  flex: none;
+  width: 200px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.one-line-progress > .bar {
+  flex: 1;
+}
+.one-line-progress > span {
+  width: 38px;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.one-line-pill {
+  flex: none;
+  min-width: 58px;
+  box-sizing: border-box;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* ---- V4.1: drag to reorder */
 .row.movable {
   cursor: grab;

@@ -419,6 +419,8 @@ export interface Settings {
   theme: ThemeMode;
   font: FontName;
   density: Density;
+  /** V4.2: every tab's queue shows one line per download (title bar › Collapse / Expand). */
+  collapsedQueue: boolean;
   // Video capture
   /** Default browser id for Fetch videos ('' = the first one found). */
   captureBrowser: string;

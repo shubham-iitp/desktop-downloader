@@ -29,6 +29,7 @@ export const settingsSchema = z.object({
   theme: z.enum(['dark', 'light', 'system']),
   font: z.enum(FONTS),
   density: z.enum(['comfortable', 'compact']),
+  collapsedQueue: z.boolean(),
   captureBrowser: z.string().max(64),
   customBrowsers: z
     .array(z.object({ id: z.string().max(64), name: z.string().max(200), path: z.string().min(1).max(4096) }).strict())
@@ -76,6 +77,7 @@ export function defaultSettings(): Settings {
     theme: 'system',
     font: 'Montserrat',
     density: 'comfortable',
+    collapsedQueue: false,
     captureBrowser: '',
     customBrowsers: [],
     telegramDropGroup: null,

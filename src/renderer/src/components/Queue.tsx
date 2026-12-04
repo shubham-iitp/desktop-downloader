@@ -10,6 +10,8 @@ interface Props {
   tab: Tab;
   jobs: Job[];
   density: Density;
+  /** V4.2: one line per download: name, progress, place in the queue or status. */
+  collapsed: boolean;
   /** Settings › Max parallel downloads (aria2's slots, shared by the Normal and Torrent tabs). */
   parallel: number;
   onRemove: (job: Job) => void;
@@ -39,7 +41,7 @@ const short = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : 
  * The queue for one tab: Downloading now, then Up next (numbered in the order it will start), then
  * finished and failed tiles. Any unfinished tile can be dragged to change its place (V4.1).
  */
-export function Queue({ tab, jobs, density, parallel, onRemove, onFetchAgain }: Props) {
+export function Queue({ tab, jobs, density, collapsed, parallel, onRemove, onFetchAgain }: Props) {
   const videos = tab === 'videos';
   const tgTab = tab === 'telegram';
   const { running, upNext, rest } = tabSections(jobs, tab);
@@ -198,6 +200,7 @@ export function Queue({ tab, jobs, density, parallel, onRemove, onFetchAgain }: 
           job={j}
           queuePos={n}
           compact={density === 'compact'}
+          oneLine={collapsed}
           className={cls}
           rowProps={handlers}
           onRemove={() => onRemove(j)}
@@ -297,6 +300,7 @@ function JobRow({
   job: j,
   queuePos,
   compact,
+  oneLine,
   className,
   rowProps,
   onRemove,
@@ -305,6 +309,7 @@ function JobRow({
   job: Job;
   queuePos: number;
   compact: boolean;
+  oneLine: boolean;
   className: string;
   rowProps: HTMLAttributes<HTMLDivElement>;
   onRemove: () => void;
@@ -404,6 +409,52 @@ function JobRow({
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
+
+  if (oneLine) {
+    const shown = st === 'postprocessing' ? 100 : j.skipped ? 0 : pct;
+    const word = j.skipped
+      ? 'Skipped'
+      : waitLeft
+        ? 'Waiting'
+        : signedOut
+          ? 'Signed out'
+          : st === 'queued'
+            ? `#${queuePos || 1}`
+            : st === 'active'
+              ? 'Now'
+              : st === 'postprocessing'
+                ? 'Processing'
+                : st === 'paused'
+                  ? 'Paused'
+                  : st === 'completed'
+                    ? seeding
+                      ? 'Seeding'
+                      : 'Done'
+                    : st === 'error'
+                      ? 'Failed'
+                      : label;
+    const pillCol = st === 'queued' && !waitLeft ? 'var(--text)' : col;
+    return (
+      <div
+        {...rowProps}
+        aria-label={rowProps['aria-label'] ?? `${j.title}, ${known || st === 'completed' ? `${shown}%` : formatBytes(j.doneBytes)}, ${label}`}
+        className={`row one-line${className ? ` ${className}` : ''}`}
+      >
+        <span title={j.title} className="one-line-name">
+          {j.title}
+        </span>
+        <div className="one-line-progress">
+          <div className={`bar${st === 'active' && !known ? ' indeterminate' : ''}`}>
+            <div style={{ width: `${shown}%`, background: col, opacity: st === 'postprocessing' ? 0.55 : undefined }} />
+          </div>
+          <span>{known || st === 'completed' || st === 'postprocessing' ? `${shown}%` : '–'}</span>
+        </div>
+        <span className="one-line-pill" title={label} style={{ color: pillCol, borderColor: st === 'queued' && !waitLeft ? 'var(--line)' : pillCol }}>
+          {word}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div {...rowProps} className={`row${compact ? ' compact' : ''}${className ? ` ${className}` : ''}`}>
