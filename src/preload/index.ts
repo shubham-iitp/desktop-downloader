@@ -81,7 +81,12 @@ const api: DownloaderApi = {
   updatesCancel: () => ipcRenderer.invoke('updates:cancel'),
   updatesLater: () => ipcRenderer.invoke('updates:later'),
   updatesRestart: () => ipcRenderer.invoke('updates:restart'),
-  onUpdates: on('updates:status')
+  onUpdates: on('updates:status'),
+  extensionStatus: () => ipcRenderer.invoke('extension:status'),
+  extensionSetEnabled: (on) => ipcRenderer.invoke('extension:setEnabled', on),
+  extensionOpenPage: (b) => ipcRenderer.invoke('extension:openPage', b),
+  extensionOpenFolder: () => ipcRenderer.invoke('extension:openFolder'),
+  onExtension: on('extension:status')
 };
 
 contextBridge.exposeInMainWorld('dl', api);

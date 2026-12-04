@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { folderFor } from '@shared/types';
 import { FolderFooter, PopupFrame, SkeletonRow } from './PopupFrame';
-import type { CaptureItem, CaptureUpdate, Settings } from '@shared/types';
+import type { CaptureGroup, CaptureItem, CaptureUpdate, Settings } from '@shared/types';
 import { Check, Chevron, NoVideo, PlayFilled, WinClose } from '../icons';
 import { useDismiss } from '../hooks';
 
@@ -92,11 +92,17 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
   };
 
   const pages = capture.progress.total;
+  const groups = capture.groups;
+  const plural = (n: number) => `${n} page${n === 1 ? '' : 's'}`;
+  const sub = groups
+    ? `Sent from the browser extension${groups.some((g) => g.key === 'v2') ? ' and a Fetch videos session' : ''} · ${plural(groups.length)}`
+    : `From ${plural(pages)} you visited in ${capture.browserName}`;
+  const row = (it: CaptureItem) => <Row key={it.id} it={it} st={st(it.id)} set={(fn) => set(it.id, fn)} openQ={openQ} setOpenQ={setOpenQ} closeQ={closeQ} />;
   return (
     <PopupFrame
       titleId="pop-title"
       title="Videos found"
-      sub={`From ${pages} page${pages === 1 ? '' : 's'} you visited in ${capture.browserName}`}
+      sub={sub}
       closeLabel="Close and discard anything not added"
       onClose={onClose}
       escapeBlocked={!!openQ}
@@ -119,7 +125,13 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
         />
       }
     >
-      {!scanning && items.length === 0 && (
+      {groups &&
+        groups.map((g) => (
+          <Group key={g.key} g={g}>
+            {items.filter((it) => it.group === g.key).map(row)}
+          </Group>
+        ))}
+      {!groups && !scanning && items.length === 0 && (
         <div style={{ padding: '56px 16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, textAlign: 'center' }}>
           <span className="muted">
             <NoVideo />
@@ -130,11 +142,61 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
           </button>
         </div>
       )}
-      {items.map((it) => (
-        <Row key={it.id} it={it} st={st(it.id)} set={(fn) => set(it.id, fn)} openQ={openQ} setOpenQ={setOpenQ} closeQ={closeQ} />
-      ))}
-      {scanning && <SkeletonRow thumb={{ w: 128, h: 72, r: 8 }} />}
+      {!groups && items.map(row)}
+      {!groups && scanning && <SkeletonRow thumb={{ w: 128, h: 72, r: 8 }} />}
     </PopupFrame>
+  );
+}
+
+/** V5: one page sent from the browser extension: "From: <title> · <site>", then its videos. */
+function Group({ g, children }: { g: CaptureGroup; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  // Download clicked again on a video already listed: show where it is.
+  useEffect(() => {
+    if (g.highlight) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [g.highlight]);
+  return (
+    <section
+      ref={ref}
+      aria-label={`From ${g.title}`}
+      style={{
+        margin: '12px 0 4px',
+        padding: '10px 12px 0',
+        borderRadius: 10,
+        boxShadow: g.highlight ? 'inset 0 0 0 2px var(--accent)' : 'none',
+        transition: 'box-shadow .2s ease'
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+        <span style={{ fontWeight: 700, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }} title={g.title}>
+          From: {g.title}
+          <span className="muted" style={{ fontWeight: 500 }}>
+            {' '}
+            · {g.site}
+          </span>
+        </span>
+        {g.highlight && (
+          <span role="status" style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent)' }}>
+            Already in this list
+          </span>
+        )}
+        {!g.highlight && g.scanning && (
+          <span role="status" className="muted" style={{ fontSize: 12 }}>
+            Scanning this page…
+          </span>
+        )}
+      </div>
+      <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+        {g.via}
+      </div>
+      {children}
+      {g.scanning && <SkeletonRow thumb={{ w: 128, h: 72, r: 8 }} />}
+      {g.empty && (
+        <div className="muted" style={{ padding: '14px 0', fontSize: 13, borderBottom: '1px solid var(--line)' }}>
+          No downloadable video found on this page.
+        </div>
+      )}
+    </section>
   );
 }
 

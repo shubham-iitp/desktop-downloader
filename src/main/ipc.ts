@@ -16,6 +16,7 @@ import type { Engines } from './ytdlp/ytdlp';
 import { getDefaults, setDefaults } from './defaults';
 import type { TelegramService } from './telegram/service';
 import type { Updates } from './updates';
+import type { ExtensionState } from './extension/state';
 
 export interface IpcDeps {
   jobs: JobManager;
@@ -25,6 +26,8 @@ export interface IpcDeps {
   engines: Engines;
   telegram: TelegramService;
   updates: Updates;
+  extension: ExtensionState;
+  openBrowserPage: (exe: string, url: string) => void;
   getWindow: () => BrowserWindow | undefined;
   onCloseChoice: (choice: CloseChoice) => void;
   onSettingsChanged: (prev: Settings, next: Settings) => void;
@@ -271,6 +274,20 @@ export function registerIpc(d: IpcDeps): void {
   handle('updates:cancel', null, () => d.updates.cancel());
   handle('updates:later', null, () => d.updates.later());
   handle('updates:restart', null, () => d.updates.restart());
+
+  // V5: Settings › Browser extension.
+  handle('extension:status', null, () => d.extension.status());
+  handle('extension:setEnabled', z.tuple([z.boolean()]), async (on) => {
+    d.extension.setEnabled(on);
+    return d.extension.status();
+  });
+  handle('extension:openPage', z.tuple([z.enum(['chrome', 'edge', 'brave', 'vivaldi', 'chromium'])]), (b) =>
+    d.extension.openPage(b, d.openBrowserPage)
+  );
+  handle('extension:openFolder', null, async () => {
+    const st = await d.extension.status();
+    await shell.openPath(st.folder);
+  });
   handle('app:closeChoice', z.tuple([z.enum(['hide', 'quit', 'cancel'])]), (c) => d.onCloseChoice(c));
   handle('app:quit', null, () => d.quit());
   handle('app:takePendingLink', null, () => d.takePendingLink());

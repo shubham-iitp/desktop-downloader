@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "Downloader",
+  "version": "0.0.0",
+  "description": "Adds a Download button to videos you play and hands them to the Downloader app on this computer.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyMbbvl0KAwG/2aD54331PjJbHHhOATtSVNuaUIClfkPIgwSk7kOsbNMsp31wTq2PaKxhLWB8WO2kKL8rJhiLqN76Krsvz13qgfIjDqxkOtIFL/suKBZIcl0stfa59ItwyUvmwjSwLxyFQrbVJXc2VkLv10GaYRldCdsZiAa781uoTLYpGVd8v71B6pAGHFMTgC7POdnm0jiuhJqFr8gOaQHF8qTbXm3xm+HPAFI3USC+0kiVyxbcfiZidILBhTF0Hl7mDmY4PVoYA7sXz6CI2etW2onMUkutT3eBMYRKcj2ZNEVKi8NyEMPkWbGtRcu1qrJ2yuvsbItcCH3T3kaI7wIDAQAB",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Downloader extension settings",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "sw.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "rules.js",
+        "content.js"
+      ],
+      "all_frames": true,
+      "match_about_blank": true,
+      "match_origin_as_fallback": true,
+      "run_at": "document_start"
+    }
+  ],
+  "permissions": [
+    "webRequest",
+    "cookies",
+    "nativeMessaging",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

@@ -105,4 +105,8 @@ fs.writeFileSync(path.join(out, 'icon.png'), render(512, 'app'));
 fs.writeFileSync(path.join(out, 'tray.png'), render(32, 'tray'));
 fs.writeFileSync(path.join(out, 'trayTemplate.png'), render(16, 'template'));
 fs.writeFileSync(path.join(out, 'trayTemplate@2x.png'), render(32, 'template'));
-console.log('icons written to', path.relative(process.cwd(), out));
+// V5: the browser extension's toolbar and extensions-page icons.
+const extOut = path.resolve(import.meta.dirname, '../extension/icons');
+fs.mkdirSync(extOut, { recursive: true });
+for (const n of [16, 32, 48, 128]) fs.writeFileSync(path.join(extOut, `icon${n}.png`), render(n, 'app'));
+console.log('icons written to', path.relative(process.cwd(), out), 'and', path.relative(process.cwd(), extOut));

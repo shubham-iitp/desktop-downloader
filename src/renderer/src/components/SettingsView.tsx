@@ -5,14 +5,16 @@ import { useTick } from '../hooks';
 import { TitleBar } from './TitleBar';
 import { Dropdown, SpeedSlider, Stepper, Switch } from './controls';
 import { UpdatesSection } from './UpdatesSection';
+import { ExtensionSection } from './ExtensionSection';
 
-export type SettingsSection = 'general' | 'downloads' | 'engine' | 'capture' | 'telegram' | 'appearance' | 'updates';
+export type SettingsSection = 'general' | 'downloads' | 'engine' | 'capture' | 'extension' | 'telegram' | 'appearance' | 'updates';
 
 const LABELS: Record<SettingsSection, string> = {
   general: 'General',
   downloads: 'Downloads & folders',
   engine: 'Engines',
   capture: 'Video capture',
+  extension: 'Browser extension',
   telegram: 'Telegram',
   appearance: 'Appearance',
   updates: 'Updates'
@@ -22,6 +24,7 @@ const INTROS: Record<SettingsSection, string> = {
   downloads: 'Where files go and the defaults new downloads start with. You can still change them per download.',
   engine: 'aria2c handles file links and torrents. yt-dlp, with ffmpeg and Deno, handles videos. All of them ship with the app.',
   capture: 'Fetch videos opens pages in a browser the app watches. Choose which browser, and manage what it remembers.',
+  extension: 'A Download button on videos you play in Chrome, Edge, Brave, Vivaldi or Chromium. It hands the video to Downloader; nothing is downloaded in the browser.',
   telegram: 'Your Telegram account and the drop group the Telegram tab reads.',
   appearance: 'How Downloader looks.',
   updates: 'Keep Downloader current. Nothing installs until you choose to restart, or quit the app.'
@@ -97,6 +100,7 @@ export function SettingsView({ settings: s, update, section, setSection, engine,
             {section === 'downloads' && <Downloads s={s} update={update} />}
             {section === 'engine' && <Engine s={s} update={update} engine={engine} />}
             {section === 'capture' && <Capture s={s} update={update} />}
+            {section === 'extension' && <ExtensionSection />}
             {section === 'telegram' && <TelegramSettings s={s} update={update} tg={tg} onOpenTelegram={onOpenTelegram} />}
             {section === 'appearance' && <Appearance s={s} update={update} />}
             {section === 'updates' && <UpdatesSection s={s} update={update} upd={upd} engine={engine} running={runningDownloads} />}

@@ -114,7 +114,14 @@ export function App() {
       setFrResult((x) => ({ ...x, torrentSupported: d.torrentSupported }));
       setFirstRun('ask');
     });
-    const offCapture = window.dl.onCapture(setCapture);
+    let extPages = 0;
+    const offCapture = window.dl.onCapture((u) => {
+      setCapture(u);
+      // A page sent from the browser extension: show the popup even from Settings.
+      const n = u?.groups?.length ?? 0;
+      if (n > extPages) setView('main');
+      extPages = n;
+    });
     void window.dl.tgStatus().then(setTg);
     const offTg = window.dl.onTgStatus(setTg);
     const offTgFetch = window.dl.onTgFetch((u) => {

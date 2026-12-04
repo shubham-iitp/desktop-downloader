@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import type { Browser as PBrowser, CDPSession, Target } from 'puppeteer-core';
-import type { Browser, CaptureItem, CapturePhase, CaptureStartError, CaptureUpdate, QualityOption, VisitedPage } from '@shared/types';
+import type { Browser, CaptureGroup, CaptureItem, CapturePhase, CaptureStartError, CaptureUpdate, QualityOption, VisitedPage } from '@shared/types';
 import { detectBrowsers, waitDevToolsPort } from './browsers';
 import {
   classifyResponse,
@@ -30,6 +30,7 @@ import { ffmpegPath, ffprobePath } from '../bin';
 import { runHelper } from '../proc';
 import { killTree, spawnHelper } from '../proc';
 import type { SettingsStore } from '../settings';
+import type { CaptureMessage } from '../extension/server';
 import { log } from '../log';
 
 /** Everything the app needs to turn a popup row into queue jobs. Never sent to the renderer. */
@@ -62,6 +63,29 @@ interface Captured {
 }
 
 const REPLAY_HEADERS = ['referer', 'origin', 'user-agent', 'cookie'];
+
+/** V5: names for the browser ids the helper reports. */
+const BROWSER_NAMES: Record<string, string> = { chrome: 'Google Chrome', edge: 'Microsoft Edge', brave: 'Brave', vivaldi: 'Vivaldi', chromium: 'Chromium' };
+export const browserName = (id?: string) => (id && BROWSER_NAMES[id]) || 'your browser';
+/** Page address without the fragment. */
+export const pageKey = (url: string) => url.split('#')[0];
+/** YouTube serves scrambled chunks: recorded requests aren't usable there, yt-dlp is (tech doc V5). */
+export const isYouTube = (url: string) => /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(hostOf(url));
+/** A yt-dlp title worth showing: not empty, not the site's name, not a bare id or file name. */
+export const looksLikeTitle = (t: string | undefined, host: string) => !!t && t !== host && /\s/.test(t.trim());
+/** How long "Already in this list" stays on a group after a repeat click. */
+const HIGHLIGHT_MS = 2500;
+
+/** V5: a page sent from the browser extension, listed as its own group in the popup. */
+interface Group {
+  key: string;
+  title: string;
+  site: string;
+  via: string;
+  /** Videos on this page whose Download was clicked (repeat clicks add nothing). */
+  videoKeys: Set<string>;
+  pending: number;
+}
 const SCAN_CONCURRENCY = 3;
 const COOKIE_EVERY_MS = 10_000;
 const START_TIMEOUT_MS = 15_000;
@@ -216,6 +240,18 @@ class Session {
   scanTotal = 1;
   scanDone = 0;
   pending = 0;
+  /** V5: opened by the browser extension (no browser of our own). */
+  fromExtension = false;
+  /** V5: pages sent from the extension, in click order. A Fetch videos session they join is 'v2'. */
+  groups: Group[] = [];
+  /** Group for rows the Fetch videos session itself finds, once extension pages have joined it. */
+  defaultGroup?: string;
+  highlight = '';
+  highlightTimer?: NodeJS.Timeout;
+  /** Cookies sent by the extension, merged across clicks (written to cookieFile for yt-dlp). */
+  extCookies = new Map<string, CdpCookie>();
+  /** Captured keys that came from the extension. */
+  extCaptured = new Set<string>();
   timers: NodeJS.Timeout[] = [];
   private seq = 0;
 
@@ -400,7 +436,8 @@ export class CaptureManager extends EventEmitter {
     }
 
     // Captured streams: read their manifests and check them.
-    for (const c of s.captured.values()) {
+    for (const [k, c] of s.captured) {
+      if (s.extCaptured.has(k)) continue; // sent by the extension: checked already, in its own group
       s.pending++;
       void this.addCaptured(s, c)
         .catch((e) => log.warn('capture: manifest check failed', e))
@@ -411,7 +448,7 @@ export class CaptureManager extends EventEmitter {
     }
     // Every other page visited: yt-dlp, 3 at a time, with the session's cookies.
     const pages = pagesToScan(s.visited, s.url);
-    s.scanTotal = 1 + pages.length;
+    s.scanTotal += pages.length;
     const cookies = fs.existsSync(s.cookieFile) ? s.cookieFile : undefined;
     let next = 0;
     const worker = async () => {
@@ -467,6 +504,127 @@ export class CaptureManager extends EventEmitter {
     if (this.running) return false;
     fs.rmSync(this.profilesDir, { recursive: true, force: true });
     return true;
+  }
+
+  // ---------------------------------------------------------------- V5: the browser extension
+
+  /**
+   * Download was clicked on a video in the browser. Opens the "Videos found" popup, or adds the
+   * page to the one that's open as its own group: yt-dlp scans the page (and the player's frame)
+   * with the browser's cookies, and the streams the extension recorded are checked like captured
+   * ones. Clicking a video already listed adds nothing and highlights its group.
+   */
+  fromExtension(m: CaptureMessage): void {
+    let s = this.session;
+    if (!s) {
+      fs.mkdirSync(this.tmpDir, { recursive: true });
+      s = new Session(m.page.url, { id: m.browser ?? 'browser', name: browserName(m.browser), path: '', custom: false }, this.tmpDir);
+      s.fromExtension = true;
+      s.phase = 'scanning';
+      s.scanTotal = 0;
+      s.pasteScan = 0;
+      s.shown = true;
+      this.session = s;
+    } else if (!s.fromExtension && !s.defaultGroup) {
+      // Joining a Fetch videos session: what it found becomes the first group.
+      s.defaultGroup = 'v2';
+      s.groups.unshift({ key: 'v2', title: s.titles.get(s.url) ?? hostOf(s.url), site: hostOf(s.url), via: `Fetch videos session in ${s.browserInfo.name}`, videoKeys: new Set(), pending: 0 });
+      for (const r of s.rows.values()) r.group ??= 'v2';
+    }
+
+    const key = pageKey(m.page.url);
+    const title = m.page.title.replace(/\s+/g, ' ').trim() || hostOf(m.page.url);
+    if (!s.titles.has(m.page.url)) s.titles.set(m.page.url, title.slice(0, 200));
+    const videoKey = m.video.key || m.video.src || key;
+    const youtube = isYouTube(m.page.url);
+    const fresh = youtube ? [] : m.streams.filter((x) => !s.captured.has(stripQuery(x.url)));
+    let g = s.groups.find((x) => x.key === key);
+    if (g && (g.videoKeys.has(videoKey) || !fresh.length)) {
+      g.videoKeys.add(videoKey);
+      this.highlightGroup(s, g.key);
+      return;
+    }
+    const isNew = !g;
+    if (!g) {
+      g = { key, title, site: hostOf(m.page.url), via: `Download button in ${browserName(m.browser)}`, videoKeys: new Set(), pending: 0 };
+      s.groups.push(g);
+      s.scanTotal++;
+    }
+    g.videoKeys.add(videoKey);
+    if (s.phase === 'done') s.phase = 'scanning';
+
+    // The browser's cookies, for yt-dlp and for the jobs made from this popup.
+    for (const c of m.cookies) s.extCookies.set(`${c.name}\t${c.domain}\t${c.path}`, { ...c, expires: c.expires });
+    try {
+      fs.writeFileSync(s.cookieFile, toNetscapeCookies([...s.extCookies.values()]), { mode: 0o600 });
+    } catch (e) {
+      log.warn('extension: writing cookies failed', e);
+    }
+
+    const group = g;
+    const track = <T>(p: Promise<T>) => {
+      group.pending++;
+      s.pending++;
+      this.emitSoon();
+      return p
+        .catch((e) => log.warn('extension: scan failed', e))
+        .finally(() => {
+          group.pending--;
+          s.pending--;
+          this.settle(s);
+        });
+    };
+    for (const x of fresh) {
+      const c: Captured = {
+        url: x.url,
+        type: x.kind === 'file' ? 'progressive' : x.kind,
+        pageUrl: x.frameUrl && /^https?:/i.test(x.frameUrl) ? x.frameUrl : m.page.url,
+        topUrl: m.page.url,
+        headers: pickHeaders(x.headers),
+        size: x.size ?? undefined,
+        mime: x.mime,
+        requestId: ''
+      };
+      s.captured.set(stripQuery(x.url), c);
+      s.extCaptured.add(stripQuery(x.url));
+      void track(this.addCaptured(s, c, group.key));
+    }
+    if (isNew) {
+      const pages = [m.page.url];
+      if (m.frameUrl && pageKey(m.frameUrl) !== key) pages.push(m.frameUrl);
+      const cookies = s.extCookies.size ? s.cookieFile : undefined;
+      void track(
+        (async () => {
+          for (const page of pages) {
+            try {
+              this.addYtdlp(s, await scanPage(page, cookies), page, group.key, { url: m.page.url, title: group.title });
+            } catch (e) {
+              log.warn('extension: page scan failed', e);
+            }
+          }
+        })().finally(() => s.scanDone++)
+      );
+    }
+    this.emitSoon();
+  }
+
+  private highlightGroup(s: Session, key: string): void {
+    s.highlight = key;
+    clearTimeout(s.highlightTimer);
+    s.highlightTimer = setTimeout(() => {
+      s.highlight = '';
+      this.emitSoon();
+    }, HIGHLIGHT_MS);
+    this.emitSoon();
+  }
+
+  private groupSnapshot(s: Session): CaptureGroup[] {
+    const own = s.groups.reduce((n, g) => n + g.pending, 0);
+    return s.groups.map((g) => {
+      const scanning = g.key === 'v2' ? s.phase === 'starting' || s.phase === 'browsing' || (s.phase === 'scanning' && s.pending > own) : g.pending > 0;
+      const rows = [...s.rows.values()].some((r) => r.group === g.key);
+      return { key: g.key, title: g.title, site: g.site, via: g.via, scanning, highlight: s.highlight === g.key, empty: !scanning && !rows };
+    });
   }
 
   // ---------------------------------------------------------------- monitoring
@@ -593,7 +751,11 @@ export class CaptureManager extends EventEmitter {
 
   // ---------------------------------------------------------------- results
 
-  private addYtdlp(s: Session, infos: YtInfo[], page: string): void {
+  /**
+   * `top`: the browser tab a page sent from the extension was in. Its rows name that page, not
+   * the embedded player's site, and take its title when the player's is only an id or a file name.
+   */
+  private addYtdlp(s: Session, infos: YtInfo[], page: string, group?: string, top?: { url: string; title: string }): void {
     if (this.session !== s) return;
     for (const info of infos) {
       const qualities = ytdlpQualities(info);
@@ -604,9 +766,10 @@ export class CaptureManager extends EventEmitter {
       for (const u of ytdlpUrls(info)) s.ytUrls.add(u);
       const id = s.nextId('y');
       const host = hostOf(link);
-      const found = hostOf(page) !== host ? `${host} · found on ${shortUrl(page)}` : host;
-      s.items.set(id, { id, type: 'ytdlp', title: info.title || host, url: link, pageUrl: page, qualities, headers: [], cookieFile: s.cookieFile });
-      s.rows.set(id, { id, type: 'ytdlp', title: info.title || host, source: found, duration: info.duration ?? undefined, qualities, defaultQuality: defaultQuality(qualities) });
+      const found = top ? shortUrl(top.url) : hostOf(page) !== host ? `${host} · found on ${shortUrl(page)}` : host;
+      const title = top && !looksLikeTitle(info.title, host) ? top.title : info.title || host;
+      s.items.set(id, { id, type: 'ytdlp', title, url: link, pageUrl: page, qualities, headers: [], cookieFile: s.cookieFile });
+      s.rows.set(id, { id, type: 'ytdlp', title, source: found, duration: info.duration ?? undefined, qualities, defaultQuality: defaultQuality(qualities), group: group ?? s.defaultGroup });
       void thumbnailData(info.thumbnail).then((t) => {
         const row = s.rows.get(id);
         if (t && row) {
@@ -625,7 +788,7 @@ export class CaptureManager extends EventEmitter {
     this.emitSoon();
   }
 
-  private async addCaptured(s: Session, c: Captured): Promise<void> {
+  private async addCaptured(s: Session, c: Captured, group?: string): Promise<void> {
     if (s.ytUrls.has(stripQuery(c.url))) return;
     const host = hostOf(c.url);
     let single = false;
@@ -698,7 +861,7 @@ export class CaptureManager extends EventEmitter {
     if (master) s.masters.set(id, { page: c.topUrl, duration });
     const ext = c.type === 'progressive' ? qualities[0].label.split(' ')[0].toLowerCase() : 'mp4';
     s.items.set(id, { id, type: c.type, title, url: c.url, pageUrl: c.topUrl, qualities, headers: headerLines(c.headers), cookieFile: s.cookieFile, size: c.size, ext });
-    s.rows.set(id, { id, type: c.type, title, source: `${sourceKind} · ${shortUrl(c.topUrl)}`, duration, qualities, defaultQuality: defaultQuality(qualities) });
+    s.rows.set(id, { id, type: c.type, title, source: `${sourceKind} · ${shortUrl(c.topUrl)}`, duration, qualities, defaultQuality: defaultQuality(qualities), group: group ?? s.defaultGroup });
     // Captured streams have no thumbnail of their own: grab a frame (shown when it's ready).
     if (c.type !== 'hls' || frameFrom) {
       void grabFrame(frameFrom ?? c.url, c.headers, this.tmpDir, c.type === 'progressive' ? 5 : 1).then((t) => {
@@ -747,7 +910,9 @@ export class CaptureManager extends EventEmitter {
       pages,
       mediaSeen: s.mediaSeen,
       progress: { done: Math.min(s.scanDone, s.scanTotal), total: s.scanTotal },
-      items: [...s.rows.values()]
+      items: [...s.rows.values()],
+      fromExtension: s.fromExtension || undefined,
+      groups: s.groups.length ? this.groupSnapshot(s) : undefined
     };
   }
 

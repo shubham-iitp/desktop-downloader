@@ -297,3 +297,30 @@ describe('session helpers', () => {
     expect(formatSize(undefined)).toBe('');
   });
 });
+
+describe('video job size in the queue', async () => {
+  const { mediaTotal, streamTotal } = await import('../src/main/capture/classify');
+  const MB = 1e6;
+  it('ignores an early HLS estimate that runs high, then follows it once enough segments are in', () => {
+    // The 480p HLS job: popup 487 MB, early yt-dlp estimate ~1035 MB, real file 466 MB.
+    let cur = 0;
+    cur = streamTotal({ total_bytes_estimate: 1035 * MB, fragment_index: 3, fragment_count: 900 }, cur, true);
+    expect(mediaTotal(487 * MB, 0, cur, true)).toBe(487 * MB);
+    cur = streamTotal({ total_bytes_estimate: 1000 * MB, fragment_index: 60, fragment_count: 900 }, cur, true);
+    expect(mediaTotal(487 * MB, 0, cur, true)).toBe(487 * MB);
+    cur = streamTotal({ total_bytes_estimate: 470 * MB, fragment_index: 120, fragment_count: 900 }, cur, true);
+    expect(mediaTotal(487 * MB, 0, cur, true)).toBe(487 * MB); // first stream, still under the plan
+    cur = streamTotal({ total_bytes_estimate: 520 * MB, fragment_index: 400, fragment_count: 900 }, cur, true);
+    expect(mediaTotal(487 * MB, 0, cur, true)).toBe(520 * MB);
+    cur = streamTotal({ total_bytes_estimate: 467 * MB, fragment_index: 890, fragment_count: 900 }, cur, true);
+    expect(mediaTotal(487 * MB, 0, cur, false)).toBe(467 * MB); // comes back down: no ratchet
+  });
+  it('uses exact sizes as they are, and the estimate when there is no plan', () => {
+    expect(streamTotal({ total_bytes: 300 * MB, total_bytes_estimate: 900 * MB }, 0, true)).toBe(300 * MB);
+    expect(streamTotal({ total_bytes_estimate: 900 * MB, fragment_index: 1, fragment_count: 100 }, 0, false)).toBe(900 * MB);
+    expect(mediaTotal(0, 0, 900 * MB, true)).toBe(900 * MB);
+    // Video then audio: the plan covers both until the second stream starts.
+    expect(mediaTotal(500 * MB, 0, 450 * MB, true)).toBe(500 * MB);
+    expect(mediaTotal(500 * MB, 450 * MB, 40 * MB, false)).toBe(490 * MB);
+  });
+});

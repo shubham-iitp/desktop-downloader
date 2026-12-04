@@ -209,6 +209,23 @@ export interface CaptureItem {
   type: 'ytdlp' | 'hls' | 'dash' | 'progressive';
   qualities: QualityOption[];
   defaultQuality: string;
+  /** V5: the popup group (a page sent from the browser extension) this row is listed under. */
+  group?: string;
+}
+
+/** V5: one page in the "Videos found" popup, headed "From: <title> · <site>". */
+export interface CaptureGroup {
+  key: string;
+  title: string;
+  site: string;
+  /** "Download button in Brave", "Fetch videos session in Google Chrome" */
+  via: string;
+  /** Its scan is still running ("Scanning this page…"). */
+  scanning: boolean;
+  /** Download was clicked again on a video already listed: highlight the group ("Already in this list"). */
+  highlight: boolean;
+  /** Scanned, and nothing downloadable was found on this page. */
+  empty: boolean;
 }
 
 export interface VisitedPage {
@@ -233,6 +250,10 @@ export interface CaptureUpdate {
   items: CaptureItem[];
   /** Set when the session couldn't start. */
   error?: string;
+  /** V5: pages sent from the browser extension (and the Fetch videos session they joined). */
+  groups?: CaptureGroup[];
+  /** V5: the popup was opened by the browser extension. */
+  fromExtension?: boolean;
 }
 
 export type CaptureStartError = 'NO_BROWSER' | 'NO_START' | 'BUSY' | 'BAD_URL';
@@ -537,3 +558,43 @@ export interface DefaultsState {
   torrentSupported: boolean;
 }
 export type AppCommand = 'open-torrent' | 'settings' | 'ask-close';
+
+// ---------------------------------------------------------------- V5: browser extension
+
+export interface ExtensionBrowser {
+  id: string;
+  name: string;
+  /** chrome://extensions, edge://extensions… */
+  page: string;
+  /** Where that browser keeps its Developer mode switch. */
+  devHint: string;
+  /** connected: its extension said hello; old: it runs an older copy than this app ships; none: not set up. */
+  state: 'connected' | 'old' | 'none';
+  version?: string;
+  lastSeen?: number;
+}
+
+/** Settings › Browser extension. */
+export interface ExtensionStatus {
+  /** Windows only for now. */
+  supported: boolean;
+  /** The shared on/off switch (extension.json; the latest change, app or extension, wins). */
+  enabled: boolean;
+  /** The folder to pick in Load unpacked (a stable copy in the app's data folder). */
+  folder: string;
+  /** The extension version this app ships (always the app's version). */
+  version: string;
+  browsers: ExtensionBrowser[];
+}
+
+/** The extension's settings page › Updates: the app's update status in one line. */
+export interface ExtensionUpdateSummary {
+  state: UpdateState;
+  line: string;
+  /** Still checking, downloading or restarting: the page asks again shortly. */
+  busy?: boolean;
+  percent?: number;
+  action?: 'download' | 'restart' | 'website';
+  actionLabel?: string;
+  url?: string;
+}

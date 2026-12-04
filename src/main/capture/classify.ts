@@ -403,6 +403,37 @@ export interface YtProgress {
   eta?: number | null;
   filename?: string;
   postprocessor?: string;
+  fragment_index?: number | null;
+  fragment_count?: number | null;
+}
+
+/**
+ * Size of the stream yt-dlp is downloading now, for the queue row. An exact total_bytes is used as
+ * is. For segmented streams (HLS / DASH) yt-dlp only extrapolates total_bytes_estimate from the
+ * segments so far, which can run 2x high at first: with a popup estimate to fall back on, the
+ * estimate is ignored until a tenth of the segments (at least 5) are in. Returns the previous
+ * value when there's nothing better.
+ */
+export function streamTotal(p: YtProgress, previous: number, havePlanned: boolean): number {
+  if (p.total_bytes) return p.total_bytes;
+  const est = p.total_bytes_estimate;
+  if (!est) return previous;
+  const n = p.fragment_count ?? 0;
+  const i = p.fragment_index ?? 0;
+  if (havePlanned && n > 0 && i < Math.max(5, n / 10)) return previous;
+  return est;
+}
+
+/**
+ * The queue row's total: what yt-dlp knows (streams finished + the current one), or the popup's
+ * estimate while that's all there is, or while the first of two streams (video, then audio) is
+ * still smaller than it. Never ratchets up: an early overestimate doesn't stick.
+ */
+export function mediaTotal(planned: number, doneBefore: number, current: number, firstStream: boolean): number {
+  const known = doneBefore + current;
+  if (!planned) return known;
+  if (!current || (firstStream && known < planned)) return planned;
+  return known;
 }
 
 export type YtLine =

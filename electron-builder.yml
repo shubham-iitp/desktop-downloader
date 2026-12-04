@@ -24,6 +24,10 @@ win:
   extraResources:
     - from: resources/bin/win32-${arch}
       to: bin/win32-${arch}
+    # V5: the browser extension (npm run build:extension). The app copies it, and the helper
+    # (downloader-bridge.exe, built into bin/ by npm run build:bridge), to its data folder.
+    - from: dist/extension
+      to: extension
   # Sign every bundled .exe too: unsigned helpers trigger SmartScreen/antivirus.
   signExts: [.exe]
 portable:

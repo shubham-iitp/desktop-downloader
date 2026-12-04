@@ -12,8 +12,10 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "dist": "npm run fetch-binaries && electron-vite build && electron-builder --win --publish never",
-    "dist:dir": "npm run fetch-binaries && electron-vite build && electron-builder --win --dir --publish never"
+    "build:bridge": "node scripts/build-bridge.mjs",
+    "build:extension": "node scripts/build-extension.mjs",
+    "dist": "npm run fetch-binaries && npm run build:bridge && npm run build:extension && electron-vite build && electron-builder --win --publish never",
+    "dist:dir": "npm run fetch-binaries && npm run build:bridge && npm run build:extension && electron-vite build && electron-builder --win --dir --publish never"
   },
   "dependencies": {
     "big-integer": "^1.6.52",

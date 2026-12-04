@@ -6,7 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { ErrorCode, Job } from '@shared/types';
 import { byRank } from '@shared/queueOrder';
-import { mapYtdlpError, parseYtLine, postNote, POST_PREFIX, PROGRESS_PREFIX, safeHlsMaster, ytdlpFormatArgs } from '../capture/classify';
+import { mapYtdlpError, mediaTotal, streamTotal, parseYtLine, postNote, POST_PREFIX, PROGRESS_PREFIX, safeHlsMaster, ytdlpFormatArgs } from '../capture/classify';
 import { ytdlpPath } from '../bin';
 import { killTree, spawnHelper } from '../proc';
 import { baseArgs } from './ytdlp';
@@ -39,7 +39,7 @@ export function ytdlpArgs(job: Job, url = job.url): string[] {
     '--newline',
     '--progress',
     '--progress-template',
-    `download:${PROGRESS_PREFIX}%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta,filename})j`,
+    `download:${PROGRESS_PREFIX}%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta,filename,fragment_index,fragment_count})j`,
     '--progress-template',
     `postprocess:${POST_PREFIX}%(progress.{status,postprocessor})j`,
     '--print',
@@ -76,6 +76,11 @@ interface Run {
   doneBefore: number;
   currentFile?: string;
   currentTotal: number;
+  currentDone?: number;
+  /** The popup's size estimate for this quality (both streams). */
+  planned: number;
+  /** Streams started so far (video and audio download one after the other). */
+  streams: number;
 }
 
 /**
@@ -162,7 +167,7 @@ export class MediaRunner {
       this.hooks.failed(job, 'EXTRACTOR', 'yt-dlp couldn’t be started', String(e));
       return;
     }
-    const run: Run = { child, stopped: false, lastError: '', stderrTail: [], doneBefore: 0, currentTotal: 0 };
+    const run: Run = { child, stopped: false, lastError: '', stderrTail: [], doneBefore: 0, currentTotal: 0, planned: job.totalBytes ?? 0, streams: 0 };
     this.runs.set(job.id, run);
     job.doneBytes = 0;
     this.hooks.started(job);
@@ -172,15 +177,15 @@ export class MediaRunner {
       if (l.kind === 'progress') {
         const p = l.p;
         if (p.filename && p.filename !== run.currentFile) {
-          if (run.currentFile) run.doneBefore += run.currentTotal;
+          if (run.currentFile) run.doneBefore += Math.max(run.currentTotal, run.currentDone ?? 0);
           run.currentFile = p.filename;
+          run.currentTotal = 0;
+          run.streams++;
         }
-        const total = p.total_bytes || p.total_bytes_estimate || 0;
-        if (total) run.currentTotal = total;
-        job.doneBytes = run.doneBefore + (p.downloaded_bytes ?? 0);
-        // The size the popup estimated covers both streams; prefer it until real totals add up.
-        const known = run.doneBefore + run.currentTotal;
-        if (known > (job.totalBytes ?? 0) || !job.totalBytes) job.totalBytes = known || job.totalBytes;
+        run.currentTotal = streamTotal(p, run.currentTotal, run.planned > 0);
+        run.currentDone = p.downloaded_bytes ?? 0;
+        job.doneBytes = run.doneBefore + run.currentDone;
+        job.totalBytes = mediaTotal(run.planned, run.doneBefore, run.currentTotal, run.streams <= 1) || job.totalBytes;
         job.speed = p.speed ?? 0;
         job.eta = p.eta ?? null;
         this.hooks.progress(job);

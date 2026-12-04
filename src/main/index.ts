@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { app, BrowserWindow, Menu, nativeTheme, Notification, session, shell } from 'electron';
 import type { AppCommand, CloseChoice, Job, Settings } from '@shared/types';
-import { aria2cPath } from './bin';
+import { aria2cPath, binDir } from './bin';
 import { Db } from './db';
 import { SettingsStore } from './settings';
 import { Aria2Daemon } from './aria2/daemon';
@@ -16,6 +16,12 @@ import { clearInstallerAsk, installerAsks, noMagnetHandler, setDefaults } from '
 import { TelegramService } from './telegram/service';
 import { Updates } from './updates';
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+import { bridgeDir, setupExtension } from './extension/setup';
+import { ExtensionState } from './extension/state';
+import { startBridgeServer } from './extension/server';
+import { detectBrowsers } from './capture/browsers';
+import { extensionUpdateSummary } from '@shared/updates';
 
 // Development only: a separate profile (queue, settings, session) so a dev run never
 // touches the installed app's data or collides with its single-instance lock.
@@ -121,6 +127,69 @@ capture.on('update', (u: { phase: string } | null) => {
   if (u && u.phase === 'scanning' && lastPhase === 'browsing') showWindow();
   lastPhase = u?.phase ?? '';
 });
+
+// V5: the browser extension (Settings › Browser extension) and its helper's pipe.
+const extension = new ExtensionState(app.getPath('userData'), app.getVersion(), () =>
+  detectBrowsers(settings.get().customBrowsers ?? []).then((list) => list.map((b) => ({ id: b.id, path: b.path })))
+);
+extension.on('change', () => void extension.status().then((st) => send('extension:status', st)));
+
+/** Download was clicked in a browser: Downloader comes forward, above the browser, until it's used. */
+function bringForward() {
+  showWindow();
+  if (!win || win.isDestroyed()) return;
+  const w = win;
+  w.setAlwaysOnTop(true);
+  w.moveTop();
+  const off = () => {
+    if (!w.isDestroyed()) w.setAlwaysOnTop(false);
+  };
+  w.once('focus', off);
+  setTimeout(off, 8000);
+}
+
+/** The helper doesn't start the app while an update installs (it would block the installer). */
+function markUpdating() {
+  const f = path.join(bridgeDir(app.getPath('userData')), 'app.json');
+  try {
+    const cur = JSON.parse(fs.readFileSync(f, 'utf8'));
+    fs.writeFileSync(f, JSON.stringify({ ...cur, updatingSince: Date.now() }, null, 2));
+  } catch {
+    /* no extension set up */
+  }
+}
+
+async function startExtension() {
+  if (process.platform !== 'win32') return;
+  const userData = app.getPath('userData');
+  const portable = process.env.PORTABLE_EXECUTABLE_FILE;
+  // The helper adds --hidden: started for the extension, the window opens only for the popup.
+  const launch = app.isPackaged
+    ? { exe: portable || process.execPath, args: [] }
+    : { exe: process.execPath, args: [app.getAppPath()], env: process.env.DD_USER_DATA ? { DD_USER_DATA: process.env.DD_USER_DATA } : undefined };
+  const { secret, pipe } = await setupExtension({
+    userData,
+    bundledExtension: app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(app.getAppPath(), 'dist', 'extension'),
+    bundledBridge: path.join(binDir, 'downloader-bridge.exe'),
+    launch,
+    version: app.getVersion()
+  });
+  startBridgeServer(pipe, secret, {
+    hello: (browser, v) => extension.hello(browser, v),
+    settingsChanged: () => extension.notify(),
+    capture: (m) => {
+      capture.fromExtension(m);
+      bringForward();
+    },
+    updates: async (action) => {
+      if (action === 'check') await Promise.race([updates.check(true), new Promise((r) => setTimeout(r, 15_000))]);
+      else if (action === 'download') void updates.download();
+      else if (action === 'restart') updates.restart();
+      return extensionUpdateSummary(updates.status());
+    }
+  });
+  extension.watch();
+}
 
 // V4: app updates (Settings › Updates).
 const updates = new Updates(db, settings, (s) => send('updates:status', s), {
@@ -318,6 +387,10 @@ registerIpc({
   engines,
   telegram,
   updates,
+  extension,
+  openBrowserPage: (exe: string, url: string) => {
+    spawn(exe, [url], { detached: true, stdio: 'ignore' }).on('error', (e) => log.warn('extension: opening the browser failed', e)).unref();
+  },
   getWindow: () => win,
   onCloseChoice,
   onSettingsChanged,
@@ -405,6 +478,8 @@ app.on('before-quit', (e) => {
     }
     // Restart now: every engine has stopped, so the installer can replace aria2c and the rest.
     // quitAndInstall quits the app itself; a normal quit installs a downloaded update on the way out.
+    // A downloaded update installs as the app quits (Restart now, or a normal quit).
+    if (['ready', 'readyLater', 'restarting'].includes(updates.status().state)) markUpdating();
     if (!updates.installNow()) app.quit();
   })();
 });
@@ -446,6 +521,7 @@ app.whenReady().then(async () => {
   });
   tray.create();
   createWindow();
+  void startExtension().catch((e) => log.warn('extension: setup failed', e));
   engines.maybeAutoUpdate();
   log.info(`timing: window created ${ms()}`);
   await daemon.start();

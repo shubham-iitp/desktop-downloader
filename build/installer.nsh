@@ -51,6 +51,12 @@
     DeleteRegKey HKCU "Software\Classes\DesktopDownloader.Torrent"
     DeleteRegKey HKCU "Software\DesktopDownloader"
     DeleteRegValue HKCU "Software\RegisteredApplications" "Desktop Downloader"
+    ; V5: the browser extension's helper, registered with each browser when the app starts.
+    DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\com.desktopdownloader.bridge"
+    DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\com.desktopdownloader.bridge"
+    DeleteRegKey HKCU "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.desktopdownloader.bridge"
+    DeleteRegKey HKCU "Software\Chromium\NativeMessagingHosts\com.desktopdownloader.bridge"
+    DeleteRegKey HKCU "Software\Vivaldi\NativeMessagingHosts\com.desktopdownloader.bridge"
     ; electron-updater's download cache (app data itself goes via deleteAppDataOnUninstall).
     RMDir /r "$LOCALAPPDATA\desktop-downloader-updater"
   ${endIf}

@@ -9,6 +9,7 @@ import type {
   EnginesStatus,
   CloseChoice,
   EngineStatus,
+  ExtensionStatus,
   Job,
   JobUpdate,
   MoveResult,
@@ -116,6 +117,13 @@ export interface DownloaderApi {
   updatesLater(): Promise<void>;
   updatesRestart(): Promise<void>;
   onUpdates(cb: (s: UpdateStatus) => void): () => void;
+  // V5: browser extension
+  extensionStatus(): Promise<ExtensionStatus>;
+  extensionSetEnabled(on: boolean): Promise<ExtensionStatus>;
+  /** Opens that browser on its extensions page; false if the browser wasn't found. */
+  extensionOpenPage(browserId: string): Promise<boolean>;
+  extensionOpenFolder(): Promise<void>;
+  onExtension(cb: (s: ExtensionStatus) => void): () => void;
 }
 
 declare global {

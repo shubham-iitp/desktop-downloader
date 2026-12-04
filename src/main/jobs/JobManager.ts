@@ -183,7 +183,15 @@ export class JobManager extends EventEmitter {
           job.title = path.basename(file);
           job.outName = job.title;
         }
-        if (job.doneBytes) job.totalBytes = Math.max(job.totalBytes ?? 0, job.doneBytes);
+        // The finished file's real size (estimates and merged streams never add up exactly).
+        let size = 0;
+        try {
+          size = file ? fs.statSync(file).size : 0;
+        } catch {
+          /* moved already */
+        }
+        if (size) job.totalBytes = job.doneBytes = size;
+        else if (job.doneBytes) job.totalBytes = Math.max(job.totalBytes ?? 0, job.doneBytes);
         this.complete(job);
       },
       failed: (job, code, message, detail) => void this.failVideo(job, code, message, detail)

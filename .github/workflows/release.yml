@@ -67,12 +67,29 @@ jobs:
             exit 1
           fi
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bridge/go.mod
+          cache-dependency-path: bridge/go.mod
+
       - run: npm ci
 
       - run: npm test
 
+      - name: Test the browser extension helper
+        working-directory: bridge
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt"; exit 1; }
+          go vet ./...
+          go test ./...
+
       - name: Fetch the pinned engines (aria2c, yt-dlp, ffmpeg, Deno)
         run: npm run fetch-binaries
+
+      - name: Build the browser extension and its helper
+        run: |
+          npm run build:bridge
+          npm run build:extension
 
       - name: Build the app
         env:
@@ -91,13 +108,15 @@ jobs:
           cp "release/Desktop Downloader Setup $V.exe" "dist-release/Desktop-Downloader-Setup-$V.exe"
           cp "release/Desktop Downloader Setup $V.exe.blockmap" "dist-release/Desktop-Downloader-Setup-$V.exe.blockmap"
           cp "release/Desktop-Downloader-$V-portable.exe" release/latest.yml dist-release/
+          cp "dist/Downloader-Extension-$V.zip" dist-release/
           cd dist-release
-          sha256sum -b "Desktop-Downloader-Setup-$V.exe" "Desktop-Downloader-$V-portable.exe" > SHA256SUMS.txt
+          sha256sum -b "Desktop-Downloader-Setup-$V.exe" "Desktop-Downloader-$V-portable.exe" "Downloader-Extension-$V.zip" > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cat > notes.md <<EOF
           ## Download
           - **Desktop-Downloader-Setup-$V.exe** is the installer, with auto-updates.
           - **Desktop-Downloader-$V-portable.exe** needs no install: download and run it.
+          - **Downloader-Extension-$V.zip** is the browser extension. You don't need it: Downloader ships it and shows the folder to load in Settings › Browser extension.
 
           Unsigned build: Windows SmartScreen may warn (More info → Run anyway). Verify with SHA256SUMS.txt.
 
@@ -109,5 +128,5 @@ jobs:
           gh release create "v$V" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
             --title "Desktop Downloader $V" --notes-file notes.md \
             "Desktop-Downloader-Setup-$V.exe" "Desktop-Downloader-$V-portable.exe" \
-            "Desktop-Downloader-Setup-$V.exe.blockmap" latest.yml SHA256SUMS.txt
+            "Desktop-Downloader-Setup-$V.exe.blockmap" latest.yml "Downloader-Extension-$V.zip" SHA256SUMS.txt
           echo "Draft release v$V created: open Releases on GitHub to write the notes and publish it."
