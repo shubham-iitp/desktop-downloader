@@ -148,8 +148,21 @@ const fresh = (map) => new Set([...map].filter(([, t]) => Date.now() - t <= RECE
 const handing = new Set();
 
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-  suggest(); // never hold the browser up: the file name stays as the browser chose it
-  void takeOver(item);
+  // The browser's file name is held back until the app has answered: once named, the browser can
+  // open its Save As dialog, which cancelling the download afterwards doesn't close. suggest() with
+  // no name keeps the browser's own choice.
+  let done = false;
+  const release = () => {
+    if (done) return;
+    done = true;
+    try {
+      suggest();
+    } catch {
+      /* the download is gone */
+    }
+  };
+  takeOver(item).then(release, release);
+  return true; // suggest() is called later
 });
 
 async function takeOver(item) {
