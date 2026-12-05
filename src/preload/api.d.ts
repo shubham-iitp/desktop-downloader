@@ -39,6 +39,10 @@ export interface DownloaderApi {
   move(id: string, target: MoveTarget): Promise<Result<MoveResult>>;
   /** Undoes the last move only. */
   undoMove(moveId: string): Promise<Result<MoveResult>>;
+  /** Stop all: pauses every waiting and downloading job on the tab. */
+  pauseAll(tab: Tab): Promise<Result<void>>;
+  /** Start all: resumes every paused job on the tab; the slots limit how many run at once. */
+  resumeAll(tab: Tab): Promise<Result<void>>;
   clearCompleted(tab: Tab): Promise<Result<void>>;
   list(): Promise<Job[]>;
   reveal(id: string): Promise<void>;

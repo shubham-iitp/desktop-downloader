@@ -166,6 +166,9 @@ export function registerIpc(d: IpcDeps): void {
   handle('job:move', z.tuple([id, moveTarget]), (i, target) => wrap(() => d.jobs.move(i, target)));
   handle('job:undoMove', z.tuple([z.string().uuid()]), (moveId) => wrap(() => d.jobs.undoMove(moveId)));
   handle('job:setConnections', z.tuple([id, z.number().int().min(1).max(200)]), (i, n) => wrap(() => d.jobs.setConnections(i, n)));
+  const tabSchema = z.enum(['torrent', 'normal', 'videos', 'telegram']);
+  handle('job:pauseAll', z.tuple([tabSchema]), (tab) => wrap(() => d.jobs.pauseAll(tab)));
+  handle('job:resumeAll', z.tuple([tabSchema]), (tab) => wrap(() => d.jobs.resumeAll(tab)));
   handle('job:clearCompleted', z.tuple([z.enum(['torrent', 'normal', 'videos', 'telegram'])]), (tab) => wrap(() => d.jobs.clearCompleted(tab)));
   handle('job:list', null, () => d.jobs.list().map((j) => ({ ...j, options: { ...j.options, headers: undefined } })));
   handle('job:reveal', z.tuple([id]), (i) => {

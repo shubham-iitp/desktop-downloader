@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent } from 'react';
-import type { Density, Job, MoveTarget, Tab } from '@shared/types';
+import type { Density, Job, MoveTarget, Result, Tab } from '@shared/types';
 import { tabOf } from '@shared/types';
 import { isMovable, isRunning, queueNumber, tabSections } from '@shared/queueOrder';
 import { formatBytes, formatEta, formatSpeed } from '@shared/limits';
@@ -35,6 +35,8 @@ interface Toast {
 const sameTarget = (a: MoveTarget | null, b: MoveTarget | null) =>
   !!a && !!b && ('start' in a ? 'start' in b : !('start' in b) && a.before === b.before);
 
+const headerBtn = { height: 32, gap: 8, padding: '0 12px', fontSize: 13, fontWeight: 500 } as const;
+
 const short = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
 
 /**
@@ -48,6 +50,10 @@ export function Queue({ tab, jobs, density, collapsed, parallel, onRemove, onFet
   const slots = videos ? 3 : tgTab ? 2 : parallel;
   const done = rest.filter((j) => j.status === 'completed').length;
   const queued = upNext.filter((j) => j.status === 'queued').length;
+  /** Paused tiles Start all would start. */
+  const stopped = upNext.length - queued;
+  /** Waiting and downloading tiles Stop all would stop (not one ffmpeg is finishing). */
+  const going = queued + running.filter((j) => j.status === 'active').length;
 
   const [drag, setDrag] = useState<{ id: string; target: MoveTarget | null } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -88,6 +94,12 @@ export function Queue({ tab, jobs, density, collapsed, parallel, onRemove, onFet
     if (!r.ok) return setToast({ moveId: null, message: r.error.message, error: true });
     if (r.value.moveId) setToast({ moveId: r.value.moveId, message: r.value.message, flash: j.id });
     if (viaKeys) setFocusId(j.id);
+  };
+
+  /** Start all / Stop all: an error (engine down, Telegram signed out) shows in the toast. */
+  const all = async (run: () => Promise<Result<void>>) => {
+    const r = await run();
+    if (!r.ok) setToast({ moveId: null, message: r.error.message, error: true });
   };
 
   const undo = async () => {
@@ -222,15 +234,37 @@ export function Queue({ tab, jobs, density, collapsed, parallel, onRemove, onFet
             Runs top to bottom
           </span>
         </div>
-        <button
-          className="btn"
-          disabled={done === 0}
-          onClick={() => void window.dl.clearCompleted(tab)}
-          style={{ height: 32, gap: 8, padding: '0 12px', fontSize: 13, fontWeight: 500 }}
-        >
-          <Trash />
-          Clear completed ({done})
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+          <button
+            className="btn"
+            disabled={stopped === 0}
+            title={`Start every stopped download on this tab; ${slots} run at a time`}
+            onClick={() => void all(() => window.dl.resumeAll(tab))}
+            style={headerBtn}
+          >
+            <Play />
+            Start all
+          </button>
+          <button
+            className="btn"
+            disabled={going === 0}
+            title="Stop every waiting and downloading download on this tab"
+            onClick={() => void all(() => window.dl.pauseAll(tab))}
+            style={headerBtn}
+          >
+            <PauseIcon />
+            Stop all
+          </button>
+          <button
+            className="btn"
+            disabled={done === 0}
+            onClick={() => void window.dl.clearCompleted(tab)}
+            style={headerBtn}
+          >
+            <Trash />
+            Clear completed ({done})
+          </button>
+        </div>
       </div>
       {toast && (
         <div role="status" className={`queue-toast${toast.error ? ' error' : ''}`}>
@@ -486,7 +520,7 @@ function JobRow({
       </div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 12, color: st === 'error' ? 'var(--err)' : 'var(--muted)' }}>{detail}</span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
           {st !== 'completed' && !ytdlp && !tg && (
             <>
               <span className="muted" style={{ fontSize: 12 }}>

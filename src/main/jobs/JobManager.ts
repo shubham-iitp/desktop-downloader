@@ -669,12 +669,21 @@ export class JobManager extends EventEmitter {
     return job;
   }
 
-  async pauseAll(): Promise<void> {
-    for (const j of this.list()) if (j.status === 'active' || j.status === 'queued') await this.pause(j.id).catch(() => {});
+  /**
+   * Stops every download (one tab's with `tab`). Waiting ones go first, so a slot freed by a
+   * stopped download isn't handed to a waiting one that is about to stop too.
+   */
+  async pauseAll(tab?: Tab): Promise<void> {
+    const mine = this.list().filter((j) => !tab || tabOf(j.kind) === tab).sort(byRank);
+    for (const j of mine) if (j.status === 'queued') await this.pause(j.id).catch(() => {});
+    for (const j of mine) if (j.status === 'active') await this.pause(j.id).catch(() => {});
   }
 
-  async resumeAll(): Promise<void> {
-    for (const j of this.list()) if (j.status === 'paused') await this.resume(j.id).catch(() => {});
+  /** Starts every stopped download (one tab's with `tab`) in queue order; the slots limit how many run at once. */
+  async resumeAll(tab?: Tab): Promise<void> {
+    const mine = this.list().filter((j) => (!tab || tabOf(j.kind) === tab) && j.status === 'paused').sort(byRank);
+    for (const j of mine) await this.resume(j.id).catch(() => {});
+    if (mine.length) this.scheduleOrderSync();
   }
 
   async retry(id: string, auto = false): Promise<Job> {
