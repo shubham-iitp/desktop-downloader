@@ -145,8 +145,12 @@ export function capturePayload({ id, tab, frameUrl, video, streams, cookies }) {
 
 /** File types taken over by default (the app's Settings › Browser extension edits the list). */
 export const DEFAULT_CAPTURE_TYPES = ['mp4', 'mkv', 'webm', 'mov', 'avi', 'mp3', 'm4a', 'flac', 'zip', 'rar', '7z', 'iso', 'exe', 'msi', 'dmg', 'pkg', 'deb', 'apk'];
-/** A paused browser download waits this long for the app before the browser finishes it itself. */
-export const HANDOFF_TIMEOUT_MS = 25_000;
+/**
+ * A paused browser download waits this long for the app before the browser finishes it itself.
+ * Longer than the helper's worst case (about 20 s to start the app, then up to 25 s for its
+ * answer): giving up sooner let the browser finish the file while the app still took it over.
+ */
+export const HANDOFF_TIMEOUT_MS = 50_000;
 /** An Alt-click or a form submission counts for the download that follows within this time. */
 export const RECENT_MS = 15_000;
 

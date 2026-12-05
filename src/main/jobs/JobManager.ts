@@ -25,7 +25,7 @@ import { toAria2Limit } from '@shared/limits';
 import type { Aria2Client, Aria2Event } from '../aria2/client';
 import type { Db } from '../db';
 import { globalAria2Options, type SettingsStore } from '../settings';
-import { sanitizeFilename } from '../probeParse';
+import { fitFilename, sanitizeFilename } from '../probeParse';
 import { log } from '../log';
 import { infoHashFromMagnet, infoHashFromTorrent } from '../torrentHash';
 import { MediaRunner, VIDEO_SLOTS } from '../ytdlp/runner';
@@ -547,7 +547,7 @@ export class JobManager extends EventEmitter {
       throw new AppError('PROBE_FAILED', 'Links need to start with http://, https://, ftp://, sftp:// or magnet:');
     }
 
-    const filename = req.filename ? sanitizeFilename(req.filename) : undefined;
+    const filename = req.filename ? fitFilename(dir, sanitizeFilename(req.filename)) : undefined;
     if (req.kind === 'file' && filename && !req.force) {
       const target = path.join(dir, filename);
       if (fs.existsSync(target) && !fs.existsSync(`${target}.aria2`)) {
@@ -1047,7 +1047,7 @@ export class JobManager extends EventEmitter {
     const captured = item.type !== 'ytdlp';
     const aria2 = item.type === 'progressive';
     const ext = aria2 ? item.ext || 'mp4' : qualityExt(q.key);
-    const name = `${sanitizeFilename(`${item.title}${qualityTag(q.key, q.label)}`) || 'video'}.${ext}`;
+    const name = fitFilename(dir, `${sanitizeFilename(`${item.title}${qualityTag(q.key, q.label)}`) || 'video'}.${ext}`);
     const now = Date.now();
     const job: Job = {
       id: crypto.randomUUID(),

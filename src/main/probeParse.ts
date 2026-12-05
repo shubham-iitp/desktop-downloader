@@ -17,6 +17,18 @@ export function sanitizeFilename(name: string): string {
   return n.slice(0, 240);
 }
 
+/**
+ * Shortens a file name so `dir\name.aria2` stays under Windows' 260-character path limit (aria2
+ * can't create longer paths: "The system cannot find the path specified"). Keeps the extension.
+ */
+export function fitFilename(dir: string, name: string, maxPath = 250): string {
+  const room = Math.max(16, maxPath - dir.replace(/[\\/]+$/, '').length - 1 - '.aria2'.length);
+  if (name.length <= room) return name;
+  const ext = /\.[a-z0-9]{1,10}$/i.exec(name)?.[0] ?? '';
+  const stem = name.slice(0, Math.max(1, room - ext.length)).replace(/[. ]+$/, '');
+  return `${stem || 'download'}${ext}`;
+}
+
 /** Filename from a Content-Disposition header (RFC 6266, incl. filename*=UTF-8''...). */
 export function filenameFromDisposition(header: string | null | undefined): string | undefined {
   if (!header) return undefined;

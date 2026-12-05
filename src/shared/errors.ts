@@ -40,6 +40,9 @@ export function friendlyError(code: ErrorCode, raw?: string): string {
     case 'AUTH_REQUIRED':
       return 'Sign-in required · add headers or cookies, then retry';
     case 'DISK_ERROR':
+      // aria2 reports every file error the same way: "cannot find the path" is a path too long or a bad folder, not space.
+      if (raw && /cannot find the path|filename.*too long|path.*too long/i.test(raw)) return 'Couldn’t create the file · its name or folder path is too long';
+      if (raw && /access is denied|permission denied/i.test(raw)) return 'Couldn’t create the file · this folder isn’t writable, pick another';
       return 'Could not write to disk · check free space or pick another folder';
     case 'NETWORK':
       return 'Network error · retried 3 times';

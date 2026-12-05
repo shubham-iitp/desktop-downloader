@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filenameFromDisposition, interpretResponse, routeLink, sanitizeFilename } from '../src/main/probeParse';
+import { filenameFromDisposition, fitFilename, interpretResponse, routeLink, sanitizeFilename } from '../src/main/probeParse';
 
 const res = (status: number, headers: Record<string, string>, finalUrl = '') => ({
   status,
@@ -33,6 +33,16 @@ describe('filenames', () => {
     expect(sanitizeFilename('CON.txt')).toBe('_CON.txt');
     expect(sanitizeFilename('name. ')).toBe('name');
     expect(sanitizeFilename('a<b>:c?.txt')).toBe('a_b__c_.txt');
+  });
+  it('shortens names so the path (with .aria2) stays under 260 characters', () => {
+    const dir = 'C:\Users\SHUBH\Downloads';
+    expect(fitFilename(dir, 'movie.mp4')).toBe('movie.mp4');
+    const token = 'ADGPM2nAowc22Ao0gvIvpOV'.repeat(10); // a Google download URL's last segment
+    const fitted = fitFilename(dir, token);
+    expect(`${dir}\${fitted}.aria2`.length).toBeLessThanOrEqual(250);
+    const withExt = fitFilename(dir, `${'x'.repeat(300)}.mkv`);
+    expect(withExt.endsWith('.mkv')).toBe(true);
+    expect(`${dir}\${withExt}.aria2`.length).toBeLessThanOrEqual(250);
   });
 });
 

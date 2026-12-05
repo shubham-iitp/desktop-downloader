@@ -167,7 +167,9 @@ async function takeOver(item) {
     const page = tab && item.referrer && sameSite(tab.url, item.referrer) ? tab : undefined;
     const urls = [...new Set([item.finalUrl, item.url, item.referrer].filter((u) => u && /^https?:/i.test(u)))];
     const cookies = uniqueCookies((await Promise.all(urls.map((url) => chrome.cookies.getAll({ url }).catch(() => [])))).flat()).map(toAppCookie);
-    const payload = browserDownloadPayload({ id: `${Date.now()}-${++seq}`, item: now, tab: page, cookies, userAgent: navigator.userAgent });
+    // The browser may not have settled on a file name yet: fall back to the one it suggested.
+    const named = now.filename ? now : { ...now, filename: item.filename };
+    const payload = browserDownloadPayload({ id: `${Date.now()}-${++seq}`, item: named, tab: page, cookies, userAgent: navigator.userAgent });
     const r = await native(payload, HANDOFF_TIMEOUT_MS);
     if (r.ok) {
       await chrome.downloads.cancel(item.id).catch(() => {});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { toAria2Limit, formatBytes, formatEta } from '../src/shared/limits';
 import { assertTransition, canTransition, IllegalTransitionError, TRANSITIONS } from '../src/shared/jobState';
-import { mapAria2Error } from '../src/shared/errors';
+import { friendlyError, mapAria2Error } from '../src/shared/errors';
 import type { JobStatus } from '../src/shared/types';
 
 describe('toAria2Limit', () => {
@@ -51,6 +51,10 @@ describe('mapAria2Error', () => {
     expect(mapAria2Error(8)).toBe('NO_RESUME');
     expect(mapAria2Error(32)).toBe('CHECKSUM_FAILED');
     expect(mapAria2Error(undefined)).toBe('UNKNOWN');
+  });
+  it('says when a disk error is a path problem, not space', () => {
+    expect(friendlyError('DISK_ERROR', 'Failed to open the file C:/x, cause: The system cannot find the path specified.')).toMatch(/too long/);
+    expect(friendlyError('DISK_ERROR')).toMatch(/free space/);
   });
 });
 

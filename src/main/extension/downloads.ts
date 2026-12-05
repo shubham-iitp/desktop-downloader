@@ -19,6 +19,14 @@ export function typeOf(name: string): BrowserDownloadType {
   return TYPES.find(([, re]) => re.test(ext))?.[0] ?? 'other';
 }
 
+const urlName = (u: string) => {
+  try {
+    return decodeURIComponent(new URL(u).pathname.split('/').pop() || '');
+  } catch {
+    return '';
+  }
+};
+
 const siteOf = (u?: string) => {
   try {
     return u ? new URL(u).hostname.replace(/^www\./, '') : '';
@@ -58,6 +66,8 @@ interface Entry {
   item: BrowserDownloadItem;
   url: string;
   headers: string[];
+  /** The browser didn't report a file name, so `item.name` is a guess from the URL. */
+  guessedName: boolean;
 }
 
 /**
@@ -81,7 +91,8 @@ export class BrowserDownloads extends EventEmitter {
     const d = m.download;
     // The same file sent twice (a site retrying): one row.
     for (const e of this.entries.values()) if (e.url === d.finalUrl) return;
-    const name = sanitizeFilename(d.filename || decodeURIComponent(new URL(d.finalUrl).pathname.split('/').pop() || '') || 'download');
+    const browserName = sanitizeFilename(d.filename);
+    const name = browserName || sanitizeFilename(urlName(d.finalUrl)) || 'download';
     const id = crypto.randomUUID();
     const item: BrowserDownloadItem = {
       id,
@@ -95,7 +106,7 @@ export class BrowserDownloads extends EventEmitter {
       browserName: (m.browser && BROWSER_NAMES[m.browser]) || 'your browser',
       at: Date.now()
     };
-    const entry = { item, url: d.finalUrl, headers: headerLines(m) };
+    const entry = { item, url: d.finalUrl, headers: headerLines(m), guessedName: !browserName };
     this.entries.set(id, entry);
     this.changed();
     void this.check(entry);
@@ -114,6 +125,11 @@ export class BrowserDownloads extends EventEmitter {
       if (r.size) it.size = r.size;
       it.resumable = r.resumable;
       if (r.finalUrl) e.url = r.finalUrl;
+      // The server's name (Content-Disposition) beats one taken from the URL.
+      if (e.guessedName && r.filename && r.filename !== it.name) {
+        it.name = r.filename;
+        it.type = typeOf(r.filename);
+      }
     } else {
       it.note =
         r?.error?.status && [401, 403, 404, 410].includes(r.error.status)

@@ -334,6 +334,22 @@ describe('taking over browser downloads (V5.1)', async () => {
     expect(typeOf('notes.txt')).toBe('other');
   });
 
+  it('uses the server’s file name when the browser sent none, not the URL’s', async () => {
+    const token = 'ADGPM2nAowc22Ao0gvIvpOV'.repeat(10);
+    const url = `https://video-downloads.googleusercontent.com/${token}`;
+    const probe = vi.fn(async (u: string) => ({ kind: 'http' as const, url: u, filename: 'Holiday clip.mp4', size: 10, resumable: true }));
+    const b = new BrowserDownloads(probe as never);
+    const base = { v: 1 as const, id: 'x', type: 'browserDownload' as const, browser: 'brave' as const, headers: {}, cookies: [] };
+    b.add({ ...base, download: { url, finalUrl: url, filename: '' } });
+    b.add({ ...base, download: { url: 'https://a.com/x', finalUrl: 'https://a.com/x', filename: 'Mine.zip' } });
+    expect(b.list()[0].name).toBe(token);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(b.list().map((x) => [x.name, x.type])).toEqual([
+      ['Holiday clip.mp4', 'video'],
+      ['Mine.zip', 'archive'] // the browser's name is kept
+    ]);
+  });
+
   it('keeps the type list clean and syncs the switch through extension.json', async () => {
     expect(cleanTypes(['.MP4', 'mp4', ' zip ', 'bad type', '..7z', 5])).toEqual(['mp4', 'zip', '7z', '5']);
     const dir = path.join(tmp, 'cap-state');
