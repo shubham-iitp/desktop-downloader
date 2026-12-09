@@ -11,6 +11,7 @@ import { ytdlpPath } from '../bin';
 import { killTree, spawnHelper } from '../proc';
 import { baseArgs } from './ytdlp';
 import { log } from '../log';
+import { fitFilename } from '../probeParse';
 
 /** yt-dlp jobs that run at once (tech doc: an in-app limit of 3, alongside aria2's own). */
 export const VIDEO_SLOTS = 3;
@@ -27,13 +28,27 @@ export interface RunnerHooks {
   failed(job: Job, code: ErrorCode, message: string, detail: string): void;
 }
 
+/**
+ * Characters yt-dlp adds to the final name for its temporary files, at most:
+ * `Title.mp4` becomes `Title.f<format>.webm.part-Frag123.part` while downloading.
+ */
+export const YTDLP_RESERVE = 40;
+
+/**
+ * The name a video job saves to, without extension, short enough that yt-dlp's temporary files fit
+ * in Windows' 260-character path limit. Jobs added before the limit was applied are shortened here.
+ */
+export function videoBase(job: Job): string {
+  return fitFilename(job.dir, job.outName ?? job.title, 250, YTDLP_RESERVE).replace(/\.[a-z0-9]{2,4}$/i, '');
+}
+
 /** yt-dlp output templates treat % specially. */
 const escapeTemplate = (s: string) => s.replace(/%/g, '%%');
 
 /** The command line for a video job (also shown in Copy details). */
 export function ytdlpArgs(job: Job, url = job.url): string[] {
   const m = job.media!;
-  const base = (job.outName ?? job.title).replace(/\.[a-z0-9]{2,4}$/i, '');
+  const base = videoBase(job);
   const args = [
     ...baseArgs(),
     '--newline',

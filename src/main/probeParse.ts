@@ -18,11 +18,12 @@ export function sanitizeFilename(name: string): string {
 }
 
 /**
- * Shortens a file name so `dir\name.aria2` stays under Windows' 260-character path limit (aria2
- * can't create longer paths: "The system cannot find the path specified"). Keeps the extension.
+ * Shortens a file name so `dir\name` plus `reserve` more characters stays under Windows' 260-character
+ * path limit (aria2 and yt-dlp can't create longer paths: "The system cannot find the path specified",
+ * "[Errno 2] No such file or directory"). The default reserve is aria2's `.aria2`. Keeps the extension.
  */
-export function fitFilename(dir: string, name: string, maxPath = 250): string {
-  const room = Math.max(16, maxPath - dir.replace(/[\\/]+$/, '').length - 1 - '.aria2'.length);
+export function fitFilename(dir: string, name: string, maxPath = 250, reserve = '.aria2'.length): string {
+  const room = Math.max(16, maxPath - dir.replace(/[\\/]+$/, '').length - 1 - reserve);
   if (name.length <= room) return name;
   const ext = /\.[a-z0-9]{1,10}$/i.exec(name)?.[0] ?? '';
   const stem = name.slice(0, Math.max(1, room - ext.length)).replace(/[. ]+$/, '');

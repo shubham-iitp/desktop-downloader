@@ -28,7 +28,7 @@ import { globalAria2Options, type SettingsStore } from '../settings';
 import { fitFilename, sanitizeFilename } from '../probeParse';
 import { log } from '../log';
 import { infoHashFromMagnet, infoHashFromTorrent } from '../torrentHash';
-import { MediaRunner, VIDEO_SLOTS } from '../ytdlp/runner';
+import { MediaRunner, VIDEO_SLOTS, videoBase, YTDLP_RESERVE } from '../ytdlp/runner';
 import { qualityExt, qualityTag, ytdlpQualities, type YtInfo } from '../capture/classify';
 import type { ResolvedItem } from '../capture/session';
 import { partPath, TELEGRAM_SLOTS, TelegramRunner, type TelegramSource } from '../telegram/engine';
@@ -1056,7 +1056,7 @@ export class JobManager extends EventEmitter {
     const captured = item.type !== 'ytdlp';
     const aria2 = item.type === 'progressive';
     const ext = aria2 ? item.ext || 'mp4' : qualityExt(q.key);
-    const name = fitFilename(dir, `${sanitizeFilename(`${item.title}${qualityTag(q.key, q.label)}`) || 'video'}.${ext}`);
+    const name = fitFilename(dir, `${sanitizeFilename(`${item.title}${qualityTag(q.key, q.label)}`) || 'video'}.${ext}`, 250, aria2 ? undefined : YTDLP_RESERVE);
     const now = Date.now();
     const job: Job = {
       id: crypto.randomUUID(),
@@ -1738,7 +1738,7 @@ function removeSavedMetadata(job: Job): void {
 
 /** yt-dlp's partial files for a video job: .part, .ytdl, per-format .fNNN files, .temp files. */
 function videoPartials(job: Job): string[] {
-  const base = (job.outName ?? job.title).replace(/\.[a-z0-9]{2,4}$/i, '');
+  const base = videoBase(job);
   try {
     return fs
       .readdirSync(job.dir)

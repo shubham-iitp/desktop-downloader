@@ -44,6 +44,14 @@ describe('filenames', () => {
     expect(withExt.endsWith('.mkv')).toBe(true);
     expect(`${dir}\${withExt}.aria2`.length).toBeLessThanOrEqual(250);
   });
+
+  it('leaves room for yt-dlp temporary files when asked', () => {
+    const dir = 'C:\\Users\\SHUBH\\Downloads\\Videos';
+    const name = fitFilename(dir, `${'x'.repeat(207)} [1080p].mp4`, 250, 40);
+    expect(name.endsWith('.mp4')).toBe(true);
+    const stem = name.slice(0, -'.mp4'.length);
+    expect(`${dir}\\${stem}.f303.webm.part-Frag123.part`.length).toBeLessThan(260);
+  });
 });
 
 describe('interpretResponse', () => {
