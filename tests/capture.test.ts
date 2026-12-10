@@ -298,6 +298,17 @@ describe('session helpers', () => {
   });
 });
 
+describe('playlists the app could not read', async () => {
+  const { heightInUrl, playlistDir } = await import('../src/main/capture/classify');
+  it('reads a resolution from the link, and the playlist’s folder', () => {
+    expect(heightInUrl('https://c.surrit.com/49fd/360p/video.m3u8?t=1')).toBe(360);
+    expect(heightInUrl('https://cdn.example/v/clip_1080p.m3u8')).toBe(1080);
+    expect(heightInUrl('https://cdn.example/v/playlist.m3u8')).toBeUndefined();
+    expect(heightInUrl('https://cdn.example/2024p/x.m3u8')).toBeUndefined(); // not a resolution
+    expect(playlistDir('https://c.surrit.com/49fd/360p/video.m3u8?t=1')).toBe('https://c.surrit.com/49fd/360p/');
+  });
+});
+
 describe('video job size in the queue', async () => {
   const { mediaTotal, streamTotal } = await import('../src/main/capture/classify');
   const MB = 1e6;
@@ -322,5 +333,15 @@ describe('video job size in the queue', async () => {
     // Video then audio: the plan covers both until the second stream starts.
     expect(mediaTotal(500 * MB, 0, 450 * MB, true)).toBe(500 * MB);
     expect(mediaTotal(500 * MB, 450 * MB, 40 * MB, false)).toBe(490 * MB);
+  });
+  it('ignores a total smaller than what is already downloaded (the playlist file’s own size)', () => {
+    // Captured HLS the app couldn't preview: yt-dlp said 566 bytes while 405 MB were in.
+    expect(streamTotal({ total_bytes: 566, downloaded_bytes: 405 * MB }, 0, false)).toBe(0);
+    expect(streamTotal({ total_bytes_estimate: 115_450, downloaded_bytes: 128 * MB }, 0, false)).toBe(0);
+    // An earlier good total is kept while it's still ahead, dropped once passed.
+    expect(streamTotal({ total_bytes: 566, downloaded_bytes: 10 * MB }, 300 * MB, false)).toBe(300 * MB);
+    expect(streamTotal({ total_bytes: 566, downloaded_bytes: 310 * MB }, 300 * MB, false)).toBe(0);
+    // A finished stream: total equals what was downloaded.
+    expect(streamTotal({ total_bytes: 300 * MB, downloaded_bytes: 300 * MB }, 0, false)).toBe(300 * MB);
   });
 });

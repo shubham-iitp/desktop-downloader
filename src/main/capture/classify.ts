@@ -411,16 +411,19 @@ export interface YtProgress {
  * Size of the stream yt-dlp is downloading now, for the queue row. An exact total_bytes is used as
  * is. For segmented streams (HLS / DASH) yt-dlp only extrapolates total_bytes_estimate from the
  * segments so far, which can run 2x high at first: with a popup estimate to fall back on, the
- * estimate is ignored until a tenth of the segments (at least 5) are in. Returns the previous
- * value when there's nothing better.
+ * estimate is ignored until a tenth of the segments (at least 5) are in. A total smaller than
+ * what's already downloaded is the playlist's own size, not the video's: it's ignored too.
+ * Returns the previous value when there's nothing better (0 once that's been passed as well).
  */
 export function streamTotal(p: YtProgress, previous: number, havePlanned: boolean): number {
-  if (p.total_bytes) return p.total_bytes;
+  const done = p.downloaded_bytes ?? 0;
+  const fallback = previous > done ? previous : 0;
+  if (p.total_bytes && p.total_bytes >= done) return p.total_bytes;
   const est = p.total_bytes_estimate;
-  if (!est) return previous;
+  if (!est || est < done) return fallback;
   const n = p.fragment_count ?? 0;
   const i = p.fragment_index ?? 0;
-  if (havePlanned && n > 0 && i < Math.max(5, n / 10)) return previous;
+  if (havePlanned && n > 0 && i < Math.max(5, n / 10)) return fallback;
   return est;
 }
 
@@ -543,6 +546,19 @@ export function pagesToScan(visited: string[], pasted: string): string[] {
 }
 
 /** "keebblog.example.com/switch-roundup" */
+/** A playlist's folder, without the query: "https://cdn/x/360p/video.m3u8?t=1" → "https://cdn/x/360p/". */
+export function playlistDir(u: string): string {
+  const s = stripQuery(u);
+  return s.slice(0, s.lastIndexOf('/') + 1);
+}
+
+/** A resolution named in the link's path ("/360p/", "_720p.m3u8"), for playlists the app couldn't read. */
+export function heightInUrl(u: string): number | undefined {
+  const m = /[/_.-](\d{3,4})p(?=[/_.-])/i.exec(stripQuery(u));
+  const h = m ? Number(m[1]) : 0;
+  return [144, 240, 360, 480, 540, 576, 720, 1080, 1440, 2160, 4320].includes(h) ? h : undefined;
+}
+
 export function shortUrl(u: string): string {
   try {
     const x = new URL(u);

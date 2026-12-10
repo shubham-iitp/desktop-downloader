@@ -224,6 +224,37 @@ describe('Videos found from the extension', () => {
   });
 });
 
+describe('streams the app can’t open itself', () => {
+  it('are listed for yt-dlp, once per video: the list of qualities, not one of them', async () => {
+    const http = await import('node:http');
+    const server = http.createServer((_req, res) => (res.writeHead(403), res.end('Forbidden')));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/49fd`;
+    try {
+      const m = new CaptureManager(path.join(tmp, 'cap3'), {} as never);
+      const done = new Promise<CaptureUpdate>((res) => m.on('update', (u: CaptureUpdate) => u.phase === 'done' && res(u)));
+      const hls = (url: string) => ({ url, kind: 'hls' as const, headers: {} });
+      m.fromExtension({
+        v: 1,
+        id: 'f',
+        type: 'capture',
+        browser: 'brave',
+        page: { url: 'https://other.com/watch', title: 'Some video' },
+        video: { key: 'v' },
+        // The player's one quality first, then the list it came from.
+        streams: [hls(`${base}/360p/video.m3u8?t=1`), hls(`${base}/playlist.m3u8?t=1`)],
+        cookies: []
+      });
+      const u = await done;
+      expect(u.items).toHaveLength(1);
+      expect(u.items[0]).toMatchObject({ type: 'hls', source: expect.stringContaining('couldn’t preview') });
+      expect(u.items[0].qualities).toEqual([{ key: 'best', label: 'Best available', size: '' }]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
 describe('a video in an embedded player', () => {
   it('is named after the page in the address bar, not the player’s site', async () => {
     const m = new CaptureManager(path.join(tmp, 'cap2'), {} as never);

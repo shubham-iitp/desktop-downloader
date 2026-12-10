@@ -96,6 +96,8 @@ interface Run {
   planned: number;
   /** Streams started so far (video and audio download one after the other). */
   streams: number;
+  /** A total below the downloaded bytes was already logged for this run. */
+  oddTotal?: boolean;
 }
 
 /**
@@ -182,7 +184,9 @@ export class MediaRunner {
       this.hooks.failed(job, 'EXTRACTOR', 'yt-dlp couldn’t be started', String(e));
       return;
     }
-    const run: Run = { child, stopped: false, lastError: '', stderrTail: [], doneBefore: 0, currentTotal: 0, planned: job.totalBytes ?? 0, streams: 0 };
+    // A saved total below what was already downloaded is a bad reading from an earlier run: no plan.
+    const planned = job.totalBytes && job.totalBytes > job.doneBytes ? job.totalBytes : 0;
+    const run: Run = { child, stopped: false, lastError: '', stderrTail: [], doneBefore: 0, currentTotal: 0, planned, streams: 0 };
     this.runs.set(job.id, run);
     job.doneBytes = 0;
     this.hooks.started(job);
@@ -200,7 +204,14 @@ export class MediaRunner {
         run.currentTotal = streamTotal(p, run.currentTotal, run.planned > 0);
         run.currentDone = p.downloaded_bytes ?? 0;
         job.doneBytes = run.doneBefore + run.currentDone;
-        job.totalBytes = mediaTotal(run.planned, run.doneBefore, run.currentTotal, run.streams <= 1) || job.totalBytes;
+        const total = mediaTotal(run.planned, run.doneBefore, run.currentTotal, run.streams <= 1);
+        // Nothing believable (only a total smaller than what's in): "Size unknown" beats "566 B".
+        job.totalBytes = total >= job.doneBytes ? total : job.totalBytes && job.totalBytes >= job.doneBytes ? job.totalBytes : 0;
+        const reported = p.total_bytes || p.total_bytes_estimate || 0;
+        if (!run.oddTotal && reported > 0 && reported < run.currentDone) {
+          run.oddTotal = true;
+          log.warn(`video job ${job.id}: yt-dlp reported a total below what's downloaded, ignored: ${JSON.stringify({ ...p, filename: undefined })}`);
+        }
         job.speed = p.speed ?? 0;
         job.eta = p.eta ?? null;
         this.hooks.progress(job);

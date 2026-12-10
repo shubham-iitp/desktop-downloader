@@ -15,6 +15,8 @@ import {
   parseDash,
   parseHls,
   shortUrl,
+  playlistDir,
+  heightInUrl,
   singleQuality,
   sizeFromHeaders,
   streamQualities,
@@ -226,6 +228,8 @@ class Session {
   /** Captured rows that are one HLS media playlist / a multi-quality playlist, for dropping duplicates. */
   singles = new Map<string, { page: string; duration?: number }>();
   masters = new Map<string, { page: string; duration?: number }>();
+  /** Captured playlists the app couldn't read: row id → page and the playlist's folder URL. */
+  unread = new Map<string, { page: string; dir: string }>();
   mediaSeen = 0;
   cookieFile: string;
   items = new Map<string, ResolvedItem>();
@@ -808,11 +812,14 @@ export class CaptureManager extends EventEmitter {
     const drop = (why: string) => log.info(`capture: dropped ${c.type} ${where}: ${why}`);
     /** The app couldn't read it, but yt-dlp (its own client, the cookies file) may still manage. */
     const unread = (why: string) => log.warn(`capture: couldn't read ${c.type} ${where} (${why}); listing it for yt-dlp to try`);
-    const best: QualityOption[] = [{ key: 'best', label: 'Best available', size: '' }];
+    // One quality only if the link names it ("/360p/video.m3u8"); yt-dlp's 'best' takes it either way.
+    const best: QualityOption[] = [{ key: 'best', label: heightInUrl(c.url) ? `${heightInUrl(c.url)}p` : 'Best available', size: '' }];
+    let unreadable = false;
     if (c.type === 'hls') {
       const r = await fetchWith(c.url, c.headers, 'GET');
       if (!r.ok) {
         unread(r.why ?? 'failed');
+        unreadable = true;
         qualities = best;
         sourceKind = 'HLS (couldn’t preview)';
       } else {
@@ -851,6 +858,7 @@ export class CaptureManager extends EventEmitter {
       const r = await fetchWith(c.url, c.headers, 'GET');
       if (!r.ok) {
         unread(r.why ?? 'failed');
+        unreadable = true;
         qualities = best;
         sourceKind = 'DASH (couldn’t preview)';
       } else {
@@ -871,6 +879,22 @@ export class CaptureManager extends EventEmitter {
     }
     log.info(`capture: listed ${sourceKind} ${where}`);
     if (this.session !== s || s.ytUrls.has(stripQuery(c.url))) return;
+    // Unread playlists can't be matched by their contents. A player loads the list of qualities
+    // ("/x/playlist.m3u8") and then one of them from a folder below it ("/x/360p/video.m3u8"):
+    // keep the outer one, which has every quality.
+    const dir = unreadable ? playlistDir(c.url) : '';
+    if (unreadable) {
+      const inside = (a: string, b: string) => a !== b && a.startsWith(b);
+      if ([...s.unread.values()].some((u) => u.page === c.topUrl && inside(dir, u.dir))) return drop('inside the folder of a playlist already listed');
+      for (const [uid, u] of s.unread) {
+        if (u.page === c.topUrl && inside(u.dir, dir) && !s.taken.has(uid)) {
+          s.items.delete(uid);
+          s.rows.delete(uid);
+          s.unread.delete(uid);
+          log.info(`capture: dropped a playlist under ${shortUrl(dir)}: the one in that folder replaces it`);
+        }
+      }
+    }
     // A player often loads the list of qualities and one of its playlists directly: same page,
     // same length. Keep the multi-quality one.
     const same = (a?: number, b?: number) => !!a && !!b && Math.abs(a - b) < 2;
@@ -884,6 +908,7 @@ export class CaptureManager extends EventEmitter {
     const id = s.nextId('c');
     if (single) s.singles.set(id, { page: c.topUrl, duration });
     if (master) s.masters.set(id, { page: c.topUrl, duration });
+    if (unreadable) s.unread.set(id, { page: c.topUrl, dir });
     const ext = c.type === 'progressive' ? qualities[0].label.split(' ')[0].toLowerCase() : 'mp4';
     s.items.set(id, { id, type: c.type, title, url: c.url, pageUrl: c.topUrl, qualities, headers: headerLines(c.headers), cookieFile: s.cookieFile, size: c.size, ext });
     s.rows.set(id, { id, type: c.type, title, source: `${sourceKind} · ${shortUrl(c.topUrl)}`, duration, qualities, defaultQuality: defaultQuality(qualities), group: group ?? s.defaultGroup });
