@@ -341,6 +341,9 @@ describe('video job size in the queue', async () => {
     // An earlier good total is kept while it's still ahead, dropped once passed.
     expect(streamTotal({ total_bytes: 566, downloaded_bytes: 10 * MB }, 300 * MB, false)).toBe(300 * MB);
     expect(streamTotal({ total_bytes: 566, downloaded_bytes: 310 * MB }, 300 * MB, false)).toBe(0);
+    // No believable total: worked out from the segments done (40 MB in 10 of 300 → 1.2 GB).
+    expect(streamTotal({ total_bytes: 566, downloaded_bytes: 40 * MB, fragment_index: 10, fragment_count: 300 }, 0, false)).toBe(1200 * MB);
+    expect(streamTotal({ downloaded_bytes: 4 * MB, fragment_index: 1, fragment_count: 300 }, 0, false)).toBe(0); // too early
     // A finished stream: total equals what was downloaded.
     expect(streamTotal({ total_bytes: 300 * MB, downloaded_bytes: 300 * MB }, 0, false)).toBe(300 * MB);
   });

@@ -27,7 +27,7 @@ import {
   type CdpCookie,
   type YtInfo
 } from './classify';
-import { scanPage } from '../ytdlp/ytdlp';
+import { readStream, scanPage } from '../ytdlp/ytdlp';
 import { ffmpegPath, ffprobePath } from '../bin';
 import { runHelper } from '../proc';
 import { killTree, spawnHelper } from '../proc';
@@ -805,23 +805,51 @@ export class CaptureManager extends EventEmitter {
     let master = false;
     /** What ffmpeg grabs the thumbnail frame from. */
     let frameFrom: string | undefined;
-    let qualities: QualityOption[];
+    let qualities: QualityOption[] = [];
     let duration: number | undefined;
-    let sourceKind: string;
+    let sourceKind = '';
     const where = shortUrl(stripQuery(c.url));
     const drop = (why: string) => log.info(`capture: dropped ${c.type} ${where}: ${why}`);
-    /** The app couldn't read it, but yt-dlp (its own client, the cookies file) may still manage. */
-    const unread = (why: string) => log.warn(`capture: couldn't read ${c.type} ${where} (${why}); listing it for yt-dlp to try`);
+    /** Neither the app nor yt-dlp could read it now; the download (yt-dlp again) may still manage. */
+    const unread = (why: string) => log.warn(`capture: couldn't read ${c.type} ${where} (${why}; yt-dlp couldn't either); listing it to try anyway`);
     // One quality only if the link names it ("/360p/video.m3u8"); yt-dlp's 'best' takes it either way.
     const best: QualityOption[] = [{ key: 'best', label: heightInUrl(c.url) ? `${heightInUrl(c.url)}p` : 'Best available', size: '' }];
     let unreadable = false;
+    /**
+     * The app's own request was refused: yt-dlp, which the download uses, reads the playlist with the
+     * same headers and the cookies file, for its qualities, bitrates and length.
+     */
+    const viaYtdlp = async (why: string, kind: string): Promise<'ok' | 'drm' | 'unread'> => {
+      const info = await readStream(c.url, fs.existsSync(s.cookieFile) ? s.cookieFile : undefined, headerLines(c.headers)).catch(() => undefined);
+      const vids = (info?.formats ?? []).filter((f) => f.vcodec !== 'none' && (f.height || f.tbr));
+      if (!info || !vids.length) {
+        unread(why);
+        unreadable = true;
+        qualities = best;
+        sourceKind = `${kind} (couldn’t preview)`;
+        return 'unread';
+      }
+      if (vids.some((f) => f.has_drm)) return 'drm';
+      // Its qualities' own playlists, if captured too, are this video: list it once.
+      const self = stripQuery(c.url);
+      for (const f of vids) {
+        const k = f.url ? stripQuery(f.url) : '';
+        if (!k || k === self) continue;
+        for (const [id, it] of s.items) if (stripQuery(it.url) === k && !s.taken.has(id)) (s.items.delete(id), s.rows.delete(id));
+        s.ytUrls.add(k);
+      }
+      duration = info.duration ?? undefined;
+      qualities = streamQualities(vids.map((f) => ({ height: f.height ?? undefined, bandwidth: f.tbr ? f.tbr * 1000 : undefined })), duration);
+      if (vids.length > 1) master = true;
+      else single = true;
+      sourceKind = kind;
+      log.info(`capture: app request refused (${why}); yt-dlp read ${kind} ${where}: ${qualities.map((q) => q.label).join(', ')}, ${duration ?? '?'} s`);
+      return 'ok';
+    };
     if (c.type === 'hls') {
       const r = await fetchWith(c.url, c.headers, 'GET');
       if (!r.ok) {
-        unread(r.why ?? 'failed');
-        unreadable = true;
-        qualities = best;
-        sourceKind = 'HLS (couldn’t preview)';
+        if ((await viaYtdlp(r.why ?? 'failed', 'HLS')) === 'drm') return drop('DRM-protected');
       } else {
         if (!r.text?.includes('#EXTM3U')) return drop(`not a playlist (${r.type || 'no content type'})`);
         const info = parseHls(r.text, c.url);
@@ -857,10 +885,7 @@ export class CaptureManager extends EventEmitter {
     } else if (c.type === 'dash') {
       const r = await fetchWith(c.url, c.headers, 'GET');
       if (!r.ok) {
-        unread(r.why ?? 'failed');
-        unreadable = true;
-        qualities = best;
-        sourceKind = 'DASH (couldn’t preview)';
+        if ((await viaYtdlp(r.why ?? 'failed', 'DASH')) === 'drm') return drop('DRM-protected');
       } else {
         if (!r.text || !/<(?:[\w-]+:)?MPD\b/i.test(r.text)) return drop(`not a manifest (${r.type || 'no content type'})`);
         const info = parseDash(r.text);

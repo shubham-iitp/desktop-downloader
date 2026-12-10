@@ -15,8 +15,8 @@ export function baseArgs(): string[] {
 
 const MAX_ENTRIES = 25;
 
-async function dumpJson(url: string, cookieFile: string | undefined, flat: boolean, timeoutMs: number): Promise<YtInfo | undefined> {
-  const args = [...baseArgs(), '-J', '--no-progress', ...(flat ? ['--flat-playlist'] : []), ...(cookieFile ? ['--cookies', cookieFile] : []), '--', url];
+async function dumpJson(url: string, cookieFile: string | undefined, flat: boolean, timeoutMs: number, extra: string[] = []): Promise<YtInfo | undefined> {
+  const args = [...baseArgs(), '-J', '--no-progress', ...(flat ? ['--flat-playlist'] : []), ...(cookieFile ? ['--cookies', cookieFile] : []), ...extra, '--', url];
   const { promise } = runHelper(ytdlpPath(), args, { timeoutMs, lowPriority: true });
   const r = await promise;
   if (r.code !== 0 || !r.stdout.trim()) {
@@ -29,6 +29,15 @@ async function dumpJson(url: string, cookieFile: string | undefined, flat: boole
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Reads a captured playlist the app's own request couldn't open, with the browser's headers as the
+ * download will send them (cookies go through the cookies file): its qualities, bitrates and length.
+ */
+export async function readStream(url: string, cookieFile: string | undefined, headers: string[]): Promise<YtInfo | undefined> {
+  const extra = headers.filter((h) => !/^cookie\s*:/i.test(h)).flatMap((h) => ['--add-header', h.replace(/\s*:\s*/, ':')]);
+  return dumpJson(url, cookieFile, false, 45_000, ['--no-playlist', ...extra]);
 }
 
 /**

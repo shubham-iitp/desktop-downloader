@@ -11,7 +11,19 @@ vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => os.tmpdir(
 vi.mock('../src/main/ytdlp/ytdlp', () => ({
   scanPage: vi.fn(async (url: string) =>
     url.includes('/video') ? [{ title: 'Clip', webpage_url: url, duration: 60, formats: [{ format_id: '18', height: 360, vcodec: 'avc1', acodec: 'mp4a', ext: 'mp4', filesize: 1e6 }] }] : []
-  )
+  ),
+  // A playlist the app's own request can't open: yt-dlp reads those under /ok/, not the others.
+  readStream: vi.fn(async (url: string) => {
+    if (!url.includes('/ok/playlist.m3u8')) return undefined;
+    const dir = url.slice(0, url.indexOf('playlist.m3u8'));
+    return {
+      duration: 7200,
+      formats: [
+        { format_id: '360', url: `${dir}360p/video.m3u8`, height: 360, tbr: 800, vcodec: 'avc1' },
+        { format_id: '720', url: `${dir}720p/video.m3u8`, height: 720, tbr: 2500, vcodec: 'avc1' }
+      ]
+    };
+  })
 }));
 
 // @ts-expect-error plain browser JS, no types
@@ -249,6 +261,38 @@ describe('streams the app can’t open itself', () => {
       expect(u.items).toHaveLength(1);
       expect(u.items[0]).toMatchObject({ type: 'hls', source: expect.stringContaining('couldn’t preview') });
       expect(u.items[0].qualities).toEqual([{ key: 'best', label: 'Best available', size: '' }]);
+    } finally {
+      server.close();
+    }
+  });
+  it('get their qualities and sizes from yt-dlp when it can read them', async () => {
+    const http = await import('node:http');
+    const server = http.createServer((_req, res) => (res.writeHead(403), res.end('Forbidden')));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/ok`;
+    try {
+      const m = new CaptureManager(path.join(tmp, 'cap4'), {} as never);
+      const done = new Promise<CaptureUpdate>((res) => m.on('update', (u: CaptureUpdate) => u.phase === 'done' && res(u)));
+      const hls = (url: string) => ({ url, kind: 'hls' as const, headers: {} });
+      m.fromExtension({
+        v: 1,
+        id: 'g',
+        type: 'capture',
+        browser: 'brave',
+        page: { url: 'https://other.com/watch2', title: 'Another video' },
+        video: { key: 'w' },
+        streams: [hls(`${base}/360p/video.m3u8`), hls(`${base}/playlist.m3u8`)],
+        cookies: []
+      });
+      const u = await done;
+      expect(u.items).toHaveLength(1);
+      expect(u.items[0]).toMatchObject({ type: 'hls', duration: 7200 });
+      expect(u.items[0].source).not.toContain('couldn’t preview');
+      // 2.5 Mbps × 2 h ≈ 2.25 GB; 0.8 Mbps × 2 h ≈ 720 MB.
+      expect(u.items[0].qualities.map((q) => [q.key, q.label, q.size])).toEqual([
+        ['720', '720p · 2.5 Mbps', expect.stringMatching(/^~2\.\d+ GB$/)],
+        ['360', '360p · 0.8 Mbps', expect.stringMatching(/^~7\d\d MB$/)]
+      ]);
     } finally {
       server.close();
     }

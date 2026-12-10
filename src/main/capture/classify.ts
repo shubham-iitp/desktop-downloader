@@ -412,17 +412,20 @@ export interface YtProgress {
  * is. For segmented streams (HLS / DASH) yt-dlp only extrapolates total_bytes_estimate from the
  * segments so far, which can run 2x high at first: with a popup estimate to fall back on, the
  * estimate is ignored until a tenth of the segments (at least 5) are in. A total smaller than
- * what's already downloaded is the playlist's own size, not the video's: it's ignored too.
- * Returns the previous value when there's nothing better (0 once that's been passed as well).
+ * what's already downloaded is the playlist's own size, not the video's: it's ignored too, and the
+ * size is worked out from the segments done so far instead. Returns the previous value when there's
+ * nothing better (0 once that's been passed as well and there are no segment counts).
  */
 export function streamTotal(p: YtProgress, previous: number, havePlanned: boolean): number {
   const done = p.downloaded_bytes ?? 0;
-  const fallback = previous > done ? previous : 0;
-  if (p.total_bytes && p.total_bytes >= done) return p.total_bytes;
-  const est = p.total_bytes_estimate;
-  if (!est || est < done) return fallback;
   const n = p.fragment_count ?? 0;
   const i = p.fragment_index ?? 0;
+  // No believable total from yt-dlp: bytes per segment so far × segments (from the 3rd segment on).
+  const bySegments = n > 0 && i >= 3 && done > 0 ? Math.max(done, Math.round((done / i) * n)) : 0;
+  const fallback = previous > done ? previous : bySegments;
+  if (p.total_bytes && p.total_bytes >= done) return p.total_bytes;
+  const est = p.total_bytes_estimate;
+  if (!est || est < done) return bySegments || fallback;
   if (havePlanned && n > 0 && i < Math.max(5, n / 10)) return fallback;
   return est;
 }
