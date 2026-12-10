@@ -104,21 +104,21 @@ async function fetchWith(
   headers: Record<string, string>,
   method: 'GET' | 'HEAD',
   maxBytes = 2_000_000
-): Promise<{ ok: boolean; text?: string; type?: string; buf?: Buffer; length?: number }> {
+): Promise<{ ok: boolean; text?: string; type?: string; buf?: Buffer; length?: number; why?: string }> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 15_000);
   try {
     // Node's fetch, not net.fetch: the browser's own Cookie header has to be replayed exactly.
     const res = await fetch(url, { method, headers, redirect: 'follow', signal: ctrl.signal });
-    if (!res.ok) return { ok: false };
+    if (!res.ok) return { ok: false, why: `HTTP ${res.status}` };
     if (method === 'HEAD') return { ok: true, type: res.headers.get('content-type') ?? '', length: Number(res.headers.get('content-length')) || undefined };
     const len = Number(res.headers.get('content-length'));
-    if (len > maxBytes) return { ok: false };
+    if (len > maxBytes) return { ok: false, why: `too large (${len} bytes)` };
     const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > maxBytes) return { ok: false };
+    if (buf.length > maxBytes) return { ok: false, why: `too large (${buf.length} bytes)` };
     return { ok: true, text: buf.toString('utf8'), buf, type: res.headers.get('content-type') ?? '' };
-  } catch {
-    return { ok: false };
+  } catch (e) {
+    return { ok: false, why: (e as Error).name === 'AbortError' ? 'timed out' : (e as Error).message };
   } finally {
     clearTimeout(t);
   }
@@ -538,6 +538,10 @@ export class CaptureManager extends EventEmitter {
     const videoKey = m.video.key || m.video.src || key;
     const youtube = isYouTube(m.page.url);
     const fresh = youtube ? [] : m.streams.filter((x) => !s.captured.has(stripQuery(x.url)));
+    log.info(
+      `extension: Download clicked on ${shortUrl(stripQuery(m.page.url))}: ${m.streams.length} stream(s) seen by the browser, ${fresh.length} new` +
+        (m.streams.length ? '' : ' (if the video hadn’t played yet, its playlist wasn’t requested)')
+    );
     let g = s.groups.find((x) => x.key === key);
     if (g && (g.videoKeys.has(videoKey) || !fresh.length)) {
       g.videoKeys.add(videoKey);
@@ -597,7 +601,9 @@ export class CaptureManager extends EventEmitter {
         (async () => {
           for (const page of pages) {
             try {
-              this.addYtdlp(s, await scanPage(page, cookies), page, group.key, { url: m.page.url, title: group.title });
+              const found = await scanPage(page, cookies);
+              log.info(`extension: yt-dlp found ${found.length} video(s) on ${shortUrl(stripQuery(page))}`);
+              this.addYtdlp(s, found, page, group.key, { url: m.page.url, title: group.title });
             } catch (e) {
               log.warn('extension: page scan failed', e);
             }
@@ -798,53 +804,72 @@ export class CaptureManager extends EventEmitter {
     let qualities: QualityOption[];
     let duration: number | undefined;
     let sourceKind: string;
+    const where = shortUrl(stripQuery(c.url));
+    const drop = (why: string) => log.info(`capture: dropped ${c.type} ${where}: ${why}`);
+    /** The app couldn't read it, but yt-dlp (its own client, the cookies file) may still manage. */
+    const unread = (why: string) => log.warn(`capture: couldn't read ${c.type} ${where} (${why}); listing it for yt-dlp to try`);
+    const best: QualityOption[] = [{ key: 'best', label: 'Best available', size: '' }];
     if (c.type === 'hls') {
       const r = await fetchWith(c.url, c.headers, 'GET');
-      if (!r.ok || !r.text?.includes('#EXTM3U')) return;
-      const info = parseHls(r.text, c.url);
-      if (info.drm) return;
-      if (info.master) {
-        // A variant URL another capture is the master's own child: list the master only.
-        for (const v of info.variants) {
-          const k = stripQuery(v.url);
-          for (const [id, it] of s.items) if (stripQuery(it.url) === k && !s.taken.has(id)) (s.items.delete(id), s.rows.delete(id));
-          s.ytUrls.add(k); // so a later-processed child is skipped too
-        }
-        // Keys live in the media playlists: check the top variant for DRM and read its length.
-        const top = [...info.variants].sort((a, b) => (b.height ?? 0) - (a.height ?? 0))[0];
-        const child = top ? await fetchWith(top.url, c.headers, 'GET') : undefined;
-        if (child?.text) {
-          const ci = parseHls(child.text, top.url);
-          frameFrom = ci.segments[0];
-          if (ci.drm) return;
-          duration = ci.duration;
-        }
-        qualities = streamQualities(info.variants, duration);
-        master = true;
+      if (!r.ok) {
+        unread(r.why ?? 'failed');
+        qualities = best;
+        sourceKind = 'HLS (couldn’t preview)';
       } else {
-        // One quality only: read its resolution from the first segment and estimate its size.
-        duration = info.duration;
-        const probe = await probeSegment(info.segments, c.headers);
-        frameFrom = info.segments[0];
-        qualities = [singleQuality(probe.height, probe.bytes)];
-        single = true;
+        if (!r.text?.includes('#EXTM3U')) return drop(`not a playlist (${r.type || 'no content type'})`);
+        const info = parseHls(r.text, c.url);
+        if (info.drm) return drop('DRM-protected');
+        if (info.master) {
+          // A variant URL another capture is the master's own child: list the master only.
+          for (const v of info.variants) {
+            const k = stripQuery(v.url);
+            for (const [id, it] of s.items) if (stripQuery(it.url) === k && !s.taken.has(id)) (s.items.delete(id), s.rows.delete(id));
+            s.ytUrls.add(k); // so a later-processed child is skipped too
+          }
+          // Keys live in the media playlists: check the top variant for DRM and read its length.
+          const top = [...info.variants].sort((a, b) => (b.height ?? 0) - (a.height ?? 0))[0];
+          const child = top ? await fetchWith(top.url, c.headers, 'GET') : undefined;
+          if (child?.text) {
+            const ci = parseHls(child.text, top.url);
+            frameFrom = ci.segments[0];
+            if (ci.drm) return drop('DRM-protected variant');
+            duration = ci.duration;
+          }
+          qualities = streamQualities(info.variants, duration);
+          master = true;
+        } else {
+          // One quality only: read its resolution from the first segment and estimate its size.
+          duration = info.duration;
+          const probe = await probeSegment(info.segments, c.headers);
+          frameFrom = info.segments[0];
+          qualities = [singleQuality(probe.height, probe.bytes)];
+          single = true;
+        }
+        sourceKind = 'HLS';
       }
-      sourceKind = 'HLS';
     } else if (c.type === 'dash') {
       const r = await fetchWith(c.url, c.headers, 'GET');
-      if (!r.ok || !r.text || !/<(?:[\w-]+:)?MPD\b/i.test(r.text)) return;
-      const info = parseDash(r.text);
-      if (info.drm) return;
-      duration = info.duration;
-      qualities = streamQualities(info.representations.filter((x) => x.kind === 'video'), duration);
-      sourceKind = 'DASH';
+      if (!r.ok) {
+        unread(r.why ?? 'failed');
+        qualities = best;
+        sourceKind = 'DASH (couldn’t preview)';
+      } else {
+        if (!r.text || !/<(?:[\w-]+:)?MPD\b/i.test(r.text)) return drop(`not a manifest (${r.type || 'no content type'})`);
+        const info = parseDash(r.text);
+        if (info.drm) return drop('DRM-protected');
+        duration = info.duration;
+        qualities = streamQualities(info.representations.filter((x) => x.kind === 'video'), duration);
+        sourceKind = 'DASH';
+      }
     } else {
+      // Some servers refuse HEAD but serve the file: list it either way.
       const r = await fetchWith(c.url, c.headers, 'HEAD');
-      if (!r.ok) return;
+      if (!r.ok) unread(r.why ?? 'failed');
       const ext = (stripQuery(c.url).match(/\.([a-z0-9]{2,4})$/i)?.[1] ?? (c.mime?.split('/')[1] || 'mp4')).toLowerCase();
       qualities = [{ key: 'file', label: `${ext.toUpperCase()} · single file`, size: formatSize(c.size) }];
       sourceKind = `${ext.toUpperCase()} file`;
     }
+    log.info(`capture: listed ${sourceKind} ${where}`);
     if (this.session !== s || s.ytUrls.has(stripQuery(c.url))) return;
     // A player often loads the list of qualities and one of its playlists directly: same page,
     // same length. Keep the multi-quality one.

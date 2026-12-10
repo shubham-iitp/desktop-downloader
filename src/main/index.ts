@@ -8,7 +8,7 @@ import { Aria2Daemon } from './aria2/daemon';
 import { JobManager } from './jobs/JobManager';
 import { registerIpc } from './ipc';
 import { AppTray, appIcon } from './tray';
-import { log } from './log';
+import { log, setLogDir } from './log';
 import { fetchTorrentFile } from './probe';
 import { CaptureManager } from './capture/session';
 import { Engines, scanPage } from './ytdlp/ytdlp';
@@ -33,6 +33,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
   process.exit(0);
 }
+
+// After the single-instance check, so a second copy that quits at once doesn't write to it.
+setLogDir(path.join(app.getPath('userData'), 'logs'));
+log.info(`Desktop Downloader ${app.getVersion()} starting`);
 
 const startHidden = process.argv.includes('--hidden');
 /** Milliseconds since the process started, for the startup timing log. */
