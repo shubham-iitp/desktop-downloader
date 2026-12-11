@@ -111,12 +111,11 @@ export function Queue({ tab, jobs, density, collapsed, parallel, onRemove, onFet
   };
 
   /** Where a tile under the pointer puts the dragged one. */
-  const targetAt = (over: Job, e: DragEvent<HTMLElement>): MoveTarget => {
+  const targetAt = (over: Job, y: number, r: DOMRect): MoveTarget => {
     if (isRunning(over.status)) return { start: true };
     const k = upNext.findIndex((x) => x.id === over.id);
     if (k < 0) return { before: null }; // finished and failed tiles: the end of Up next
-    const r = e.currentTarget.getBoundingClientRect();
-    if (e.clientY < r.top + r.height / 2) return { before: over.id };
+    if (y < r.top + r.height / 2) return { before: over.id };
     const next = upNext.slice(k + 1).find((x) => x.id !== drag?.id);
     return { before: next?.id ?? null };
   };
@@ -126,6 +125,28 @@ export function Queue({ tab, jobs, density, collapsed, parallel, onRemove, onFet
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (!sameTarget(drag.target, target)) setDrag({ ...drag, target });
+  };
+
+  const upNextZone = (): MoveTarget => ({ before: upNext.find((x) => x.id !== drag?.id)?.id ?? null });
+
+  /**
+   * The gaps between tiles, and the drop line, belong to the list itself: there the tile or
+   * heading nearest the pointer decides, so no spot in the queue refuses the drop.
+   */
+  const overList = (e: DragEvent<HTMLElement>) => {
+    if (e.defaultPrevented || !drag || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+    const y = e.clientY;
+    let best: { el: HTMLElement; r: DOMRect; d: number } | undefined;
+    for (const el of listRef.current?.querySelectorAll<HTMLElement>('[data-job], [data-zone]') ?? []) {
+      const r = el.getBoundingClientRect();
+      const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      if (!best || d < best.d) best = { el, r, d };
+    }
+    if (!best) return;
+    const zone = best.el.dataset.zone;
+    if (zone) return over(zone === 'start' ? { start: true } : upNextZone())(e);
+    const j = jobs.find((x) => x.id === best.el.dataset.job);
+    if (j) over(targetAt(j, y, best.r))(e);
   };
 
   const drop = (e: DragEvent<HTMLElement>) => {
@@ -200,9 +221,8 @@ export function Queue({ tab, jobs, density, collapsed, parallel, onRemove, onFet
       onDragEnd: () => setDrag(null),
       onDragOver: (e) => {
         if (!drag || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
-        over(targetAt(j, e))(e);
+        over(targetAt(j, e.clientY, e.currentTarget.getBoundingClientRect()))(e);
       },
-      onDrop: drop,
       onKeyDown: keys(j)
     };
     return (
@@ -292,9 +312,9 @@ export function Queue({ tab, jobs, density, collapsed, parallel, onRemove, onFet
               : 'Nothing here yet. Paste a link on the right to start.'}
         </div>
       )}
-      <div ref={listRef} style={{ display: 'contents' }}>
+      <div ref={listRef} className="queue-list" hidden={empty} onDragOver={overList} onDrop={drop}>
         {showRunning && (
-          <div className="queue-section" onDragOver={over({ start: true })} onDrop={drop}>
+          <div className="queue-section" data-zone="start" onDragOver={over({ start: true })}>
             <span>Downloading now</span>
             <span>
               {running.length} of {slots} slot{slots === 1 ? '' : 's'} · drop a tile here to start it
@@ -304,7 +324,7 @@ export function Queue({ tab, jobs, density, collapsed, parallel, onRemove, onFet
         {startZone && line}
         {running.map((j) => tile(j, 'running'))}
         {upNext.length > 0 && (
-          <div className="queue-section" onDragOver={over({ before: upNext.find((x) => x.id !== drag?.id)?.id ?? null })} onDrop={drop}>
+          <div className="queue-section" data-zone="upnext" onDragOver={over(upNextZone())}>
             <span>Up next</span>
             <span>
               {queued} waiting · drag a tile to change its number

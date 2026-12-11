@@ -320,4 +320,29 @@ describe('TelegramRunner', () => {
     expect(h.out.failed).toEqual([]);
     expect(fs.existsSync(path.join(dir, 'file.bin.part'))).toBe(true);
   });
+
+  it('stops at once while Telegram is slow to send the next chunk', async () => {
+    const size = CHUNK * 3;
+    const src = new FakeSource(size);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let sent = 0;
+    src.chunks = async function* (_r, offset, total) {
+      for (let o = offset; o < total; o += CHUNK) {
+        if (sent++ === 1) await gate; // the second chunk hangs until released
+        yield src.data.subarray(o, Math.min(total, o + CHUNK));
+      }
+    };
+    const job = makeJob(dir, size);
+    const h = harness(src, job);
+    h.runner.schedule();
+    while (job.doneBytes < CHUNK) await new Promise((r) => setTimeout(r, 5));
+    await h.runner.stop(job.id); // would hang here if the stop waited for the chunk
+    expect(h.runner.busy).toBe(0);
+    expect(fs.statSync(path.join(dir, 'file.bin.part')).size).toBe(CHUNK);
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fs.statSync(path.join(dir, 'file.bin.part')).size).toBe(CHUNK); // the late chunk is dropped
+    expect(h.out.finished).toEqual([]);
+  });
 });

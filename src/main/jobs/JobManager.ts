@@ -845,6 +845,7 @@ export class JobManager extends EventEmitter {
       const j = this.jobs.get(jid);
       if (j) j.order = i * 1024;
     });
+    this.showOrder(items);
     try {
       await this.applyRunning(
         group,
@@ -1009,8 +1010,24 @@ export class JobManager extends EventEmitter {
   }
 
   /** Saves changed ranks now: the order survives a restart. */
+  /** Saves new ranks in one transaction and sends them to the window. */
   private persistOrder(jobs: Job[]): void {
-    for (const j of jobs) if (this.jobs.has(j.id)) this.markDirty(j, true);
+    const live = jobs.filter((j) => this.jobs.has(j.id));
+    if (!live.length) return;
+    const now = Date.now();
+    for (const j of live) {
+      j.updatedAt = now;
+      this.dirty.add(j.id);
+      this.persistDirty.delete(j.id);
+    }
+    this.db.saveJobs(live);
+    this.scheduleFlush();
+  }
+
+  /** Sends new ranks to the window now, before the engines catch up. */
+  private showOrder(jobs: Job[]): void {
+    for (const j of jobs) if (this.jobs.has(j.id)) this.dirty.add(j.id);
+    this.scheduleFlush();
   }
 
   private scheduleOrderSync(): void {

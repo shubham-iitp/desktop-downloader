@@ -365,6 +365,11 @@ a:hover {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 6%, var(--panel));
 }
+.queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 .queue-section {
   display: flex;
   align-items: baseline;

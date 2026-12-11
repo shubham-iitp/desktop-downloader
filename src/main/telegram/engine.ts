@@ -36,6 +36,8 @@ interface Run {
   stopped: boolean;
   /** Wakes a FLOOD_WAIT sleep early when the job is stopped. */
   wake?: () => void;
+  /** Ends the wait for the next chunk when the job is stopped. */
+  abort?: () => void;
   done: Promise<void>;
 }
 
@@ -105,6 +107,7 @@ export class TelegramRunner {
     if (!run) return;
     run.stopped = true;
     run.wake?.();
+    run.abort?.();
     await run.done;
     this.runs.delete(id);
   }
@@ -184,7 +187,7 @@ export class TelegramRunner {
       let lastBytes = written;
       while (written < total && !run.stopped) {
         try {
-          for await (const chunk of this.source.chunks(ref, written, total)) {
+          for await (const chunk of untilStopped(run, this.source.chunks(ref, written, total))) {
             if (run.stopped) break;
             await fh.write(chunk, 0, chunk.length, written);
             written += chunk.length;
@@ -244,5 +247,30 @@ export class TelegramRunner {
     } finally {
       await fh?.close().catch(() => {});
     }
+  }
+}
+
+/**
+ * The source's chunks, ending as soon as the job is stopped. A stop doesn't wait for Telegram to
+ * answer the request in flight (seconds on a slow link or another data centre): that chunk is
+ * thrown away, and the next run carries on from the last chunk written.
+ */
+async function* untilStopped(run: Run, chunks: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
+  const it = chunks[Symbol.asyncIterator]();
+  const stopped = new Promise<'stop'>((resolve) => {
+    run.abort = () => resolve('stop');
+  });
+  try {
+    while (!run.stopped) {
+      const next = it.next();
+      next.catch(() => {}); // an abandoned request may still fail
+      const r = await Promise.race([next, stopped]);
+      if (r === 'stop' || r.done) return;
+      yield r.value;
+    }
+  } finally {
+    run.abort = undefined;
+    // Lets the source close its request in the background once Telegram answers.
+    void it.return?.()?.catch(() => {});
   }
 }
