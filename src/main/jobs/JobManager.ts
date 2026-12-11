@@ -845,7 +845,9 @@ export class JobManager extends EventEmitter {
       const j = this.jobs.get(jid);
       if (j) j.order = i * 1024;
     });
-    this.showOrder(items);
+    // A plain reorder shows at once. One that starts or stops a download waits for the engine,
+    // or the window would briefly show the new order with the old running/waiting split.
+    if (!plan.start.length && !plan.stop.length) this.showOrder(items);
     try {
       await this.applyRunning(
         group,
@@ -1009,8 +1011,7 @@ export class JobManager extends EventEmitter {
     }
   }
 
-  /** Saves changed ranks now: the order survives a restart. */
-  /** Saves new ranks in one transaction and sends them to the window. */
+  /** Saves new ranks now, in one transaction, so the order survives a restart; and sends them to the window. */
   private persistOrder(jobs: Job[]): void {
     const live = jobs.filter((j) => this.jobs.has(j.id));
     if (!live.length) return;

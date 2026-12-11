@@ -488,6 +488,15 @@ function JobRow({
                       ? 'Failed'
                       : label;
     const pillCol = st === 'queued' && !waitLeft ? 'var(--text)' : col;
+    // Speed and time left while it downloads; empty otherwise, so the bars stay lined up.
+    const rate =
+      st !== 'active' || signedOut
+        ? ''
+        : waitLeft
+          ? `resumes in ${waitLeft} s`
+          : j.speed
+            ? [formatSpeed(j.speed), formatEta(j.eta)].filter(Boolean).join(' · ')
+            : 'Connecting…';
     return (
       <div
         {...rowProps}
@@ -496,6 +505,9 @@ function JobRow({
       >
         <span title={j.title} className="one-line-name">
           {j.title}
+        </span>
+        <span className="one-line-rate" title={rate || undefined}>
+          {rate}
         </span>
         <div className="one-line-progress">
           <div className={`bar${st === 'active' && !known ? ' indeterminate' : ''}`}>
