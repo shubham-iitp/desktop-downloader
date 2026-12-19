@@ -32,6 +32,8 @@ export function mapAria2Error(code: number | string | undefined): ErrorCode {
 export const AUTO_RETRY_CODES: ReadonlySet<ErrorCode> = new Set(['NETWORK']);
 /** Backoff for automatic retries: 5 s, 30 s, 2 min. */
 export const RETRY_BACKOFF_MS = [5_000, 30_000, 120_000] as const;
+/** Telegram's file server can need a while before it sends a chunk again: keep trying for longer. */
+export const TELEGRAM_BUSY_BACKOFF_MS = [...RETRY_BACKOFF_MS, 600_000, 1_800_000, 3_600_000] as const;
 
 export function friendlyError(code: ErrorCode, raw?: string): string {
   switch (code) {

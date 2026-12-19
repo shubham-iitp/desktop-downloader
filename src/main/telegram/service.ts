@@ -31,7 +31,8 @@ import type { Db } from '../db';
 import type { SettingsStore } from '../settings';
 import { log } from '../log';
 import { albumLabels, cutoffSeconds, extract, ROUTES, maskPhone, type Found, type RawMessage } from './extract';
-import { classifyTgError, readChunks, type TelegramSource } from './engine';
+import { classifyTgError, readChunks, type ReadParts, type TelegramSource } from './engine';
+import { readByMediaRoute } from './mediaRoute';
 
 /** Messages one Fetch reads at most (tech doc: a safety cap so huge ranges don't run for minutes). */
 export const FETCH_CAP = 1000;
@@ -724,9 +725,10 @@ export class TelegramService extends EventEmitter implements TelegramSource {
     const c = await this.connected();
     if (!c) throw Object.assign(new Error('Signed out'), { errorMessage: 'AUTH_KEY_UNREGISTERED' });
     const media = await this.mediaFor(ref);
-    const read = (from: number, requestSize: number, limit: number) =>
+    const read: ReadParts = (from, requestSize, limit) =>
       c.iterDownload({ file: media, offset: bigInt(from), requestSize, limit, fileSize: bigInt(total) }) as AsyncIterable<Buffer>;
-    yield* readChunks(read, offset, total);
+    const other: ReadParts = (from, size, count) => readByMediaRoute(c, media, from, size, count);
+    yield* readChunks(read, other, offset, total);
   }
 
   async refresh(ref: TelegramRef): Promise<void> {

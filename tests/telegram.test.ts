@@ -238,6 +238,9 @@ describe('readChunks', () => {
     };
     return { read, asked };
   };
+  const dead = async function* (): AsyncGenerator<Buffer> {
+    throw new Error('connection refused');
+  };
   const collect = async (it: AsyncIterable<Buffer>) => {
     const out: Buffer[] = [];
     for await (const b of it) out.push(b);
@@ -249,19 +252,45 @@ describe('readChunks', () => {
     ['32 KB parts', CHUNK + 300_000, 32 * 1024],
     ['the short last chunk', size - 1, 128 * 1024]
   ])('reads a chunk the server times out on: %s', async (_n, bad, max) => {
-    const out = await collect(readChunks(server(bad, max).read, 0, size));
+    const out = await collect(readChunks(server(bad, max).read, dead, 0, size));
     expect(out.map((b) => b.length)).toEqual([CHUNK, CHUNK, CHUNK, 1234]);
     expect(Buffer.concat(out).equals(data)).toBe(true);
   });
 
   it('goes back to whole chunks after the bad one', async () => {
     const s = server(5, 128 * 1024);
-    await collect(readChunks(s.read, 0, size));
+    await collect(readChunks(s.read, dead, 0, size));
     expect(s.asked.slice(-3)).toEqual([CHUNK, CHUNK, CHUNK]);
   });
 
+  it('reads the chunk by the other route when the usual connection never sends it', async () => {
+    const bad = CHUNK + 200_000;
+    for (const max of [128 * 1024, 32 * 1024, 4 * 1024]) {
+      const other = server(bad, max);
+      const out = await collect(readChunks(server(bad, 0).read, other.read, 0, size));
+      expect(Buffer.concat(out).equals(data)).toBe(true);
+      expect(other.asked.at(-1)).toBe(max);
+    }
+  });
+
+  it('passes on a wait Telegram asks for on the other route', async () => {
+    const flood = async function* (): AsyncGenerator<Buffer> {
+      throw Object.assign(new Error('x'), { errorMessage: 'FLOOD_WAIT', seconds: 7 });
+    };
+    await expect(collect(readChunks(server(5, 0).read, flood, 0, size))).rejects.toMatchObject({ seconds: 7 });
+  });
+
+  it('does not take a key refused by the other route for a sign-out', async () => {
+    const refuse = async function* (): AsyncGenerator<Buffer> {
+      throw Object.assign(new Error('x'), { errorMessage: 'AUTH_KEY_UNREGISTERED' });
+    };
+    const out = await collect(readChunks(server(5, 32 * 1024).read, refuse, 0, size));
+    expect(Buffer.concat(out).equals(data)).toBe(true);
+    await expect(collect(readChunks(server(5, 0).read, refuse, 0, size))).rejects.toMatchObject({ errorMessage: 'Timeout' });
+  });
+
   it('gives up when the smallest parts time out too', async () => {
-    await expect(collect(readChunks(server(5, 0).read, 0, size))).rejects.toMatchObject({ errorMessage: 'Timeout' });
+    await expect(collect(readChunks(server(5, 0).read, dead, 0, size))).rejects.toMatchObject({ errorMessage: 'Timeout' });
   });
 });
 

@@ -66,19 +66,27 @@ export function classifyTgError(e: unknown): { kind: 'auth' | 'flood' | 'fileref
 
 const isServerTimeout = (e: unknown) => /^timeout$/i.test((e as TgError)?.errorMessage ?? '');
 
-/** Request sizes tried, in order, for a chunk Telegram's server times out on. */
-const SMALL_PARTS = [128 * 1024, 32 * 1024];
+/** `count` requests of `size` bytes from `offset`. */
+export type ReadParts = (offset: number, size: number, count: number) => AsyncIterable<Buffer>;
+
+/**
+ * What is tried, in order, for a chunk Telegram's server times out on: smaller requests, each size
+ * on the usual connection and then by the other route. Sizes never grow, so offsets stay aligned.
+ */
+const ATTEMPTS: { size: number; other: boolean }[] = [
+  { size: 128 * 1024, other: false },
+  { size: 128 * 1024, other: true },
+  { size: 32 * 1024, other: false },
+  { size: 32 * 1024, other: true },
+  { size: 4 * 1024, other: true }
+];
 
 /**
  * The file from `offset` in 512 KB chunks. Telegram's server can time out on one chunk every time it
- * is asked for, while the rest of the file is fine: that chunk is read in smaller parts instead.
- * `read(offset, size, count)` requests `count` parts of `size` bytes.
+ * is asked for, while the rest of the file is fine: that chunk is read in smaller parts instead, also
+ * through `other` (a new connection to another server).
  */
-export async function* readChunks(
-  read: (offset: number, size: number, count: number) => AsyncIterable<Buffer>,
-  offset: number,
-  total: number
-): AsyncGenerator<Buffer> {
+export async function* readChunks(read: ReadParts, other: ReadParts, offset: number, total: number): AsyncGenerator<Buffer> {
   while (offset < total) {
     try {
       for await (const chunk of read(offset, CHUNK, Math.ceil((total - offset) / CHUNK))) {
@@ -89,26 +97,38 @@ export async function* readChunks(
     } catch (e) {
       if (!isServerTimeout(e)) throw e;
     }
-    const chunk = await readInParts(read, offset, Math.min(CHUNK, total - offset));
+    const chunk = await readInParts(read, other, offset, Math.min(CHUNK, total - offset));
     offset += chunk.length;
     yield chunk;
   }
 }
 
-async function readInParts(read: Parameters<typeof readChunks>[0], offset: number, length: number): Promise<Buffer> {
+async function readInParts(read: ReadParts, other: ReadParts, offset: number, length: number): Promise<Buffer> {
   const parts: Buffer[] = [];
   let got = 0;
-  for (const [i, size] of SMALL_PARTS.entries()) {
+  let last: unknown;
+  for (const a of ATTEMPTS) {
+    const from = got;
     try {
-      for await (const part of read(offset + got, size, Math.ceil((length - got) / size))) {
+      for await (const part of (a.other ? other : read)(offset + got, a.size, Math.ceil((length - got) / a.size))) {
         parts.push(part);
         got += part.length;
       }
-      break;
+      last = undefined;
     } catch (e) {
-      if (!isServerTimeout(e) || i === SMALL_PARTS.length - 1) throw e;
+      // The other route is an extra: if it breaks or refuses the key, the next attempt still runs (a real
+      // sign-out shows on the usual connection too). A wait or an expired file reference is passed on.
+      const kind = classifyTgError(e).kind;
+      if (kind !== 'server' && !(a.other && kind !== 'flood' && kind !== 'fileref')) throw e;
+      last = e;
     }
+    log.info(
+      `telegram: slow chunk at ${offset}, ${a.size / 1024} KB parts by ${a.other ? 'the media server' : 'the usual connection'}: ` +
+        `got ${got - from} bytes, ${got} of ${length}${last ? ` (${classifyTgError(last).message || 'timeout'}${last instanceof Error ? `, ${last.message}` : ''})` : ''}`
+    );
+    if (!last) break;
   }
+  if (last) throw Object.assign(new Error('Telegram timed out on every attempt'), { errorMessage: 'Timeout' });
   if (got !== length) throw Object.assign(new Error('Telegram ended the file early'), { errorMessage: 'TIMEOUT' });
   return Buffer.concat(parts);
 }

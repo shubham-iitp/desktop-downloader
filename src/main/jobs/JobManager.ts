@@ -20,7 +20,7 @@ import {
 } from '@shared/types';
 import { canTransition } from '@shared/jobState';
 import { byRank, groupOf, isRanked, planMove, queueNumber, rankOf, tabSections, type SlotGroup } from '@shared/queueOrder';
-import { AUTO_RETRY_CODES, RETRY_BACKOFF_MS, friendlyError, mapAria2Error } from '@shared/errors';
+import { AUTO_RETRY_CODES, RETRY_BACKOFF_MS, TELEGRAM_BUSY_BACKOFF_MS, friendlyError, mapAria2Error } from '@shared/errors';
 import { toAria2Limit } from '@shared/limits';
 import type { Aria2Client, Aria2Event } from '../aria2/client';
 import type { Db } from '../db';
@@ -321,10 +321,11 @@ export class JobManager extends EventEmitter {
     job.waitUntil = undefined;
     const retries = job.retries ?? 0;
     const error: JobError = { code, message: code === 'NETWORK' || code === 'TELEGRAM_BUSY' ? friendlyError(code) : message, detail };
-    log.warn(`telegram job ${job.id} failed (${code}, retry ${retries} of ${RETRY_BACKOFF_MS.length}): ${detail}`);
-    if ((code === 'NETWORK' || code === 'TELEGRAM_BUSY') && retries < RETRY_BACKOFF_MS.length) {
+    const backoff = code === 'TELEGRAM_BUSY' ? TELEGRAM_BUSY_BACKOFF_MS : RETRY_BACKOFF_MS;
+    log.warn(`telegram job ${job.id} failed (${code}, retry ${retries} of ${backoff.length}): ${detail}`);
+    if ((code === 'NETWORK' || code === 'TELEGRAM_BUSY') && retries < backoff.length) {
       job.retries = retries + 1;
-      const wait = RETRY_BACKOFF_MS[retries];
+      const wait = backoff[retries];
       this.setError(job, { ...error, message: `${code === 'NETWORK' ? 'Network error' : 'Telegram’s server timed out'} · retrying in ${wait >= 60_000 ? `${wait / 60_000} min` : `${wait / 1000} s`}` }, false);
       this.retryTimers.set(
         job.id,
