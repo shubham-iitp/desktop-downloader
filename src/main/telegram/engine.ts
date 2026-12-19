@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ErrorCode, ExistsPolicy, Job, TelegramRef } from '@shared/types';
-import { numberedName, resumeOffset } from './extract';
+import { CHUNK, numberedName, resumeOffset } from './extract';
 import { byRank } from '@shared/queueOrder';
 import { log } from '../log';
 
@@ -48,7 +48,7 @@ const AUTH_ERRORS = /^(AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SE
 
 export const partPath = (job: Job) => path.join(job.dir, `${job.outName ?? job.title}.part`);
 
-export function classifyTgError(e: unknown): { kind: 'auth' | 'flood' | 'fileref' | 'network' | 'other'; seconds?: number; message: string } {
+export function classifyTgError(e: unknown): { kind: 'auth' | 'flood' | 'fileref' | 'server' | 'network' | 'other'; seconds?: number; message: string } {
   const err = e as TgError;
   const msg = err?.errorMessage ?? '';
   if (AUTH_ERRORS.test(msg)) return { kind: 'auth', message: msg };
@@ -57,9 +57,60 @@ export function classifyTgError(e: unknown): { kind: 'auth' | 'flood' | 'fileref
     return { kind: 'flood', seconds: Number.isFinite(n) && n > 0 ? n : 30, message: msg };
   }
   if (/FILE_REFERENCE_(EXPIRED|INVALID|EMPTY)|FILEREF_UPGRADE_NEEDED/.test(msg)) return { kind: 'fileref', message: msg };
+  // Telegram answered, but its file server gave up on the request (-503 "Timeout"): not a connection problem.
+  if (isServerTimeout(e)) return { kind: 'server', message: msg };
   const text = msg || err?.message || String(e);
   if (/TIMEOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|ENETUNREACH|EAI_AGAIN|socket|disconnect|Not connected|connection/i.test(text)) return { kind: 'network', message: text };
   return { kind: 'other', message: text };
+}
+
+const isServerTimeout = (e: unknown) => /^timeout$/i.test((e as TgError)?.errorMessage ?? '');
+
+/** Request sizes tried, in order, for a chunk Telegram's server times out on. */
+const SMALL_PARTS = [128 * 1024, 32 * 1024];
+
+/**
+ * The file from `offset` in 512 KB chunks. Telegram's server can time out on one chunk every time it
+ * is asked for, while the rest of the file is fine: that chunk is read in smaller parts instead.
+ * `read(offset, size, count)` requests `count` parts of `size` bytes.
+ */
+export async function* readChunks(
+  read: (offset: number, size: number, count: number) => AsyncIterable<Buffer>,
+  offset: number,
+  total: number
+): AsyncGenerator<Buffer> {
+  while (offset < total) {
+    try {
+      for await (const chunk of read(offset, CHUNK, Math.ceil((total - offset) / CHUNK))) {
+        offset += chunk.length;
+        yield chunk;
+      }
+      return;
+    } catch (e) {
+      if (!isServerTimeout(e)) throw e;
+    }
+    const chunk = await readInParts(read, offset, Math.min(CHUNK, total - offset));
+    offset += chunk.length;
+    yield chunk;
+  }
+}
+
+async function readInParts(read: Parameters<typeof readChunks>[0], offset: number, length: number): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  let got = 0;
+  for (const [i, size] of SMALL_PARTS.entries()) {
+    try {
+      for await (const part of read(offset + got, size, Math.ceil((length - got) / size))) {
+        parts.push(part);
+        got += part.length;
+      }
+      break;
+    } catch (e) {
+      if (!isServerTimeout(e) || i === SMALL_PARTS.length - 1) throw e;
+    }
+  }
+  if (got !== length) throw Object.assign(new Error('Telegram ended the file early'), { errorMessage: 'TIMEOUT' });
+  return Buffer.concat(parts);
 }
 
 /**
@@ -226,6 +277,10 @@ export class TelegramRunner {
           }
           if (c.kind === 'auth') {
             this.hooks.signedOut(job);
+            return;
+          }
+          if (c.kind === 'server') {
+            this.hooks.failed(job, 'TELEGRAM_BUSY', c.message, `telegram: ${c.message} at byte ${written} of ${total}`);
             return;
           }
           if (c.kind === 'network') {

@@ -35,6 +35,7 @@ export type ErrorCode =
   | 'EXTRACTOR'
   | 'TELEGRAM_SIGNED_OUT'
   | 'TELEGRAM'
+  | 'TELEGRAM_BUSY'
   | 'UNKNOWN';
 
 export interface JobError {

@@ -64,6 +64,8 @@ export function friendlyError(code: ErrorCode, raw?: string): string {
       return 'Sign in again to continue';
     case 'TELEGRAM':
       return raw ? `Telegram couldn’t send this file · ${raw}` : 'Telegram couldn’t send this file';
+    case 'TELEGRAM_BUSY':
+      return 'Telegram’s server isn’t sending part of this file · retry later';
     case 'EXTRACTOR':
       return raw ? `yt-dlp couldn’t download this · ${raw}` : 'yt-dlp couldn’t download this';
     default:

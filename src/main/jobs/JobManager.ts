@@ -208,7 +208,10 @@ export class JobManager extends EventEmitter {
     this.tg = new TelegramRunner(source, {
       list: () => this.list(),
       existsPolicy: () => this.settings.get().ifExists,
-      progress: (job) => this.markDirty(job),
+      progress: (job) => {
+        job.retries = 0; // bytes arrived: the next failure gets its full set of retries
+        this.markDirty(job);
+      },
       started: (job) => {
         job.waitUntil = undefined;
         this.setStatus(job, 'active');
@@ -317,11 +320,12 @@ export class JobManager extends EventEmitter {
     if (!this.jobs.has(job.id)) return;
     job.waitUntil = undefined;
     const retries = job.retries ?? 0;
-    const error: JobError = { code, message: code === 'NETWORK' ? friendlyError(code) : message, detail };
-    if (code === 'NETWORK' && retries < RETRY_BACKOFF_MS.length) {
+    const error: JobError = { code, message: code === 'NETWORK' || code === 'TELEGRAM_BUSY' ? friendlyError(code) : message, detail };
+    log.warn(`telegram job ${job.id} failed (${code}, retry ${retries} of ${RETRY_BACKOFF_MS.length}): ${detail}`);
+    if ((code === 'NETWORK' || code === 'TELEGRAM_BUSY') && retries < RETRY_BACKOFF_MS.length) {
       job.retries = retries + 1;
       const wait = RETRY_BACKOFF_MS[retries];
-      this.setError(job, { ...error, message: `Network error · retrying in ${wait >= 60_000 ? `${wait / 60_000} min` : `${wait / 1000} s`}` }, false);
+      this.setError(job, { ...error, message: `${code === 'NETWORK' ? 'Network error' : 'Telegram’s server timed out'} · retrying in ${wait >= 60_000 ? `${wait / 60_000} min` : `${wait / 1000} s`}` }, false);
       this.retryTimers.set(
         job.id,
         setTimeout(() => {

@@ -18,7 +18,7 @@ import {
   typeOf,
   type RawMessage
 } from '../src/main/telegram/extract';
-import { classifyTgError, TelegramRunner, type TelegramSource } from '../src/main/telegram/engine';
+import { classifyTgError, TelegramRunner, readChunks, type TelegramSource } from '../src/main/telegram/engine';
 
 const msg = (over: Partial<RawMessage>): RawMessage => ({ id: 1, date: 1_800_000_000, text: '', entities: [], ...over });
 
@@ -135,6 +135,7 @@ describe('helpers', () => {
     expect(classifyTgError(Object.assign(new Error('x'), { errorMessage: 'FILE_REFERENCE_EXPIRED' })).kind).toBe('fileref');
     expect(classifyTgError(Object.assign(new Error('x'), { errorMessage: 'AUTH_KEY_UNREGISTERED' })).kind).toBe('auth');
     expect(classifyTgError(new Error('Not connected')).kind).toBe('network');
+    expect(classifyTgError(Object.assign(new Error('x'), { errorMessage: 'Timeout', code: -503 })).kind).toBe('server');
   });
 });
 
@@ -221,6 +222,48 @@ function harness(src: FakeSource, job: Job, policy: ExistsPolicy = 'rename') {
   });
   return { runner, out, done };
 }
+
+describe('readChunks', () => {
+  const size = CHUNK * 3 + 1234;
+  const data = Buffer.from(Array.from({ length: size }, (_, i) => i % 251));
+  /** A server that times out on every request over `max` bytes touching the byte `bad`. */
+  const server = (bad: number, max: number) => {
+    const asked: number[] = [];
+    const read = async function* (offset: number, part: number, count: number) {
+      for (let i = 0, o = offset; i < count && o < size; i++, o += part) {
+        asked.push(part);
+        if (part > max && o <= bad && bad < o + part) throw Object.assign(new Error('x'), { errorMessage: 'Timeout', code: -503 });
+        yield data.subarray(o, Math.min(size, o + part));
+      }
+    };
+    return { read, asked };
+  };
+  const collect = async (it: AsyncIterable<Buffer>) => {
+    const out: Buffer[] = [];
+    for await (const b of it) out.push(b);
+    return out;
+  };
+
+  it.each([
+    ['128 KB parts', CHUNK + 5, 128 * 1024],
+    ['32 KB parts', CHUNK + 300_000, 32 * 1024],
+    ['the short last chunk', size - 1, 128 * 1024]
+  ])('reads a chunk the server times out on: %s', async (_n, bad, max) => {
+    const out = await collect(readChunks(server(bad, max).read, 0, size));
+    expect(out.map((b) => b.length)).toEqual([CHUNK, CHUNK, CHUNK, 1234]);
+    expect(Buffer.concat(out).equals(data)).toBe(true);
+  });
+
+  it('goes back to whole chunks after the bad one', async () => {
+    const s = server(5, 128 * 1024);
+    await collect(readChunks(s.read, 0, size));
+    expect(s.asked.slice(-3)).toEqual([CHUNK, CHUNK, CHUNK]);
+  });
+
+  it('gives up when the smallest parts time out too', async () => {
+    await expect(collect(readChunks(server(5, 0).read, 0, size))).rejects.toMatchObject({ errorMessage: 'Timeout' });
+  });
+});
 
 describe('TelegramRunner', () => {
   let dir: string;
