@@ -5,6 +5,7 @@ import {
   formatSize,
   hlsHasDrm,
   isoDuration,
+  mapVideoFailure,
   mapYtdlpError,
   pagesToScan,
   parseDash,
@@ -265,6 +266,14 @@ describe('yt-dlp jobs', () => {
     expect(mapYtdlpError('[youtube] x: Requested format is not available. Use --list-formats')).toBe('FORMAT_UNAVAILABLE');
     expect(mapYtdlpError('Postprocessing: Conversion failed!')).toBe('MERGE_FAILED');
     expect(mapYtdlpError('[generic] Unsupported URL: https://x')).toBe('EXTRACTOR');
+  });
+
+  it('retries a segment yt-dlp lost while downloading several at once', () => {
+    const lost = `Unable to download video: [Errno 2] No such file or directory: 'C:\\\\Users\\\\x\\\\Videos\\\\Title [480p].mp4.part-Frag26'`;
+    expect(mapYtdlpError(lost)).toBe('EXTRACTOR');
+    expect(mapVideoFailure(lost, ['[download] Got error: Read timed out. Retrying fragment 27 (20/20)...'])).toBe('NETWORK');
+    expect(mapVideoFailure(lost, ['WARNING: [download] Got error: HTTP Error 403: Forbidden. Retrying fragment 27 (20/20)...'])).toBe('LINK_EXPIRED');
+    expect(mapVideoFailure('[generic] Unsupported URL: https://x', [])).toBe('EXTRACTOR');
   });
 });
 

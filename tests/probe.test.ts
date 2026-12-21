@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filenameFromDisposition, fitFilename, interpretResponse, routeLink, sanitizeFilename } from '../src/main/probeParse';
+import { filenameFromDisposition, fitFilename, freeName, interpretResponse, nameStem, routeLink, sanitizeFilename, videoOnDisk } from '../src/main/probeParse';
 
 const res = (status: number, headers: Record<string, string>, finalUrl = '') => ({
   status,
@@ -95,5 +95,32 @@ describe('interpretResponse', () => {
 
   it('detects metalink by name', () => {
     expect(interpretResponse(url, res(200, {}, 'https://m.example.org/ubuntu.iso.meta4')).kind).toBe('metalink');
+  });
+});
+
+describe('freeName', () => {
+  const dir = 'C:\\Users\\SHUBH\\Downloads\\Videos';
+
+  it('numbers a name another download is using, like aria2 does', () => {
+    const busy = new Set(['cinezo player [1080p]', 'cinezo player [1080p].1']);
+    const taken = (n: string) => busy.has(nameStem(n));
+    expect(freeName(dir, 'Cinezo Player [1080p].mp4', taken, 40)).toBe('Cinezo Player [1080p].2.mp4');
+    expect(freeName(dir, 'Other [720p].mp4', taken, 40)).toBe('Other [720p].mp4');
+  });
+
+  it('keeps the number when the name had to be shortened', () => {
+    const long = `${'x'.repeat(240)}.mp4`;
+    const fitted = fitFilename(dir, long, 250, 40);
+    const name = freeName(dir, fitted, (n) => n === fitted, 40);
+    expect(name).toMatch(/\.1\.mp4$/);
+    // The runner shortens again with the same limit: the number must survive it.
+    expect(fitFilename(dir, name, 250, 40)).toBe(name);
+  });
+
+  it('sees finished videos on disk, not the leftovers yt-dlp resumes', () => {
+    const files = ['Clip [720p].mp4.part', 'Clip [720p].mp4.ytdl', 'Clip [720p].f303.webm', 'Clip [720p].mp4.part-Frag12', 'Movie [1080p].mkv'];
+    expect(videoOnDisk(files, 'clip [720p]')).toBe(false);
+    expect(videoOnDisk(files, 'movie [1080p]')).toBe(true);
+    expect(videoOnDisk(files, 'movie')).toBe(false);
   });
 });

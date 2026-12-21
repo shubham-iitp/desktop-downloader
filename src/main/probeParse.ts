@@ -30,6 +30,44 @@ export function fitFilename(dir: string, name: string, maxPath = 250, reserve = 
   return `${stem || 'download'}${ext}`;
 }
 
+/** "Title [1080p].mp4" → "title [1080p]": names compared the way Windows does, without the extension. */
+export const nameStem = (name: string) => name.replace(/\.[a-z0-9]{1,10}$/i, '').toLowerCase();
+
+/** A finished video named `stem.<ext>` is in this folder listing. */
+export function videoOnDisk(entries: string[], stem: string): boolean {
+  const s = stem.toLowerCase();
+  // Only "stem.mp4"-like names: yt-dlp's leftovers ("stem.mp4.part", "stem.f303.webm") are resumed instead.
+  return entries.some((e) => {
+    const l = e.toLowerCase();
+    return l.startsWith(`${s}.`) && /^\.[a-z0-9]{2,4}$/.test(l.slice(s.length));
+  });
+}
+
+/** "file.mp4" → "file.1.mp4" → "file.2.mp4": the first name not taken (aria2's own numbering). */
+export function numberedName(name: string, taken: (n: string) => boolean): string {
+  if (!taken(name)) return name;
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  for (let i = 1; i < 10_000; i++) {
+    const n = `${base}.${i}${ext}`;
+    if (!taken(n)) return n;
+  }
+  return `${base}.${Date.now()}${ext}`;
+}
+
+/**
+ * The name a new download saves to: `name`, or "name.1.ext", "name.2.ext" when `taken` says it is
+ * (by another job in the folder, or by a file already there). Shortened first so the number
+ * survives `fitFilename` (which the engines apply again).
+ */
+export function freeName(dir: string, name: string, taken: (n: string) => boolean, reserve: number): string {
+  if (!taken(name)) return name;
+  const short = fitFilename(dir, name, 250, reserve + 6);
+  // Always numbered, even when shortening alone made the name free: "name.1.ext", like aria2.
+  return numberedName(short, (n) => n === short || taken(n));
+}
+
 /** Filename from a Content-Disposition header (RFC 6266, incl. filename*=UTF-8''...). */
 export function filenameFromDisposition(header: string | null | undefined): string | undefined {
   if (!header) return undefined;

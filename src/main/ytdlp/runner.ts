@@ -6,7 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { ErrorCode, Job } from '@shared/types';
 import { byRank } from '@shared/queueOrder';
-import { mapYtdlpError, mediaTotal, streamTotal, parseYtLine, postNote, POST_PREFIX, PROGRESS_PREFIX, safeHlsMaster, ytdlpFormatArgs } from '../capture/classify';
+import { mapVideoFailure, mediaTotal, streamTotal, parseYtLine, postNote, POST_PREFIX, PROGRESS_PREFIX, safeHlsMaster, ytdlpFormatArgs } from '../capture/classify';
 import { ytdlpPath } from '../bin';
 import { killTree, spawnHelper } from '../proc';
 import { baseArgs } from './ytdlp';
@@ -17,6 +17,8 @@ import { fitFilename } from '../probeParse';
 export const VIDEO_SLOTS = 3;
 /** Segments of one video downloaded at once (yt-dlp --concurrent-fragments). */
 export const CONCURRENT_FRAGMENTS = 4;
+/** Tries per segment before yt-dlp gives up on it (its default is 10, with no wait between them). */
+export const SEGMENT_RETRIES = 20;
 
 export interface RunnerHooks {
   list(): Job[];
@@ -63,6 +65,17 @@ export function ytdlpArgs(job: Job, url = job.url): string[] {
     // HLS / DASH and other segmented formats: 4 segments at a time instead of 1.
     '--concurrent-fragments',
     String(CONCURRENT_FRAGMENTS),
+    // yt-dlp retries a segment 10 times back to back by default: a server that stalls for a few
+    // seconds fails long videos (thousands of segments) part-way. Retry more, waiting 1, 2, 4… 30 s.
+    // Timeouts and 5xx answers count against --retries, a broken download against --fragment-retries.
+    '--retries',
+    String(SEGMENT_RETRIES),
+    '--fragment-retries',
+    String(SEGMENT_RETRIES),
+    '--retry-sleep',
+    'fragment:exp=1:30',
+    '--retry-sleep',
+    'http:exp=1:30',
     '--no-mtime',
     '--no-playlist',
     '-P',
@@ -244,7 +257,7 @@ export class MediaRunner {
         const msg = run.lastError || `yt-dlp exited with code ${code}`;
         const detail = `yt-dlp ${path.basename(ytdlpPath())} exit ${code}: ${msg}\n${run.stderrTail.join('\n')}`;
         log.info(`video job ${job.id} failed: ${msg.slice(0, 300)}`);
-        this.hooks.failed(job, mapYtdlpError(msg), msg, detail);
+        this.hooks.failed(job, mapVideoFailure(msg, run.stderrTail), msg, detail);
       }
       this.schedule();
     });

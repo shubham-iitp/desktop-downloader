@@ -1,4 +1,5 @@
 import type { Tab, TelegramItemSrc, TelegramItemType } from '@shared/types';
+export { numberedName } from '../probeParse';
 
 /*
  * V3 Telegram: turning drop-group messages into downloadable things. Pure functions over a
@@ -186,15 +187,3 @@ export function resumeOffset(partSize: number, total: number): number {
   return Math.floor(partSize / CHUNK) * CHUNK;
 }
 
-/** "file.mp4" → "file.1.mp4" → "file.2.mp4": the first name not taken. */
-export function numberedName(name: string, taken: (n: string) => boolean): string {
-  if (!taken(name)) return name;
-  const dot = name.lastIndexOf('.');
-  const base = dot > 0 ? name.slice(0, dot) : name;
-  const ext = dot > 0 ? name.slice(dot) : '';
-  for (let i = 1; i < 10_000; i++) {
-    const n = `${base}.${i}${ext}`;
-    if (!taken(n)) return n;
-  }
-  return `${base}.${Date.now()}${ext}`;
-}

@@ -506,6 +506,24 @@ export function mapYtdlpError(message: string): ErrorCode {
   return 'EXTRACTOR';
 }
 
+/**
+ * yt-dlp with --concurrent-fragments hides why a segment failed: when one runs out of retries, it
+ * reads the file name of an earlier segment (already merged and deleted) and stops with
+ * "[Errno 2] No such file or directory: …mp4.part-Frag58". The download itself is fine and resumes.
+ */
+export function isLostFragment(message: string): boolean {
+  return /no such file or directory.*\.part-frag\d+/i.test(message);
+}
+
+/**
+ * The error code for a failed video run: the ERROR line, or for a lost segment the retry warnings
+ * before it (a 403 means the signed link expired; anything else is retried like a network error).
+ */
+export function mapVideoFailure(message: string, stderrTail: string[]): ErrorCode {
+  if (!isLostFragment(message)) return mapYtdlpError(message);
+  return /http error 403|403: forbidden/i.test(stderrTail.join('\n')) ? 'LINK_EXPIRED' : 'NETWORK';
+}
+
 // ---------------------------------------------------------------- cookies
 
 export interface CdpCookie {

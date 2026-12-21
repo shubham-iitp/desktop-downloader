@@ -55,7 +55,7 @@ const addSchema = z
     resumable: z.boolean().optional(),
     size: z.number().nonnegative().nullable().optional(),
     force: z.boolean().optional(),
-    media: z.object({ sessionId: z.string().uuid(), itemId: z.string().max(32), quality: z.string().max(32) }).strict().optional(),
+    media: z.object({ sessionId: z.string().uuid(), itemId: z.string().max(32), quality: z.string().max(32), name: z.string().max(240).optional() }).strict().optional(),
     /** V5.1: a row of the "Download from your browser" popup; the URL and cookies stay in the main process. */
     browserDl: z.object({ itemId: z.string().uuid() }).strict().optional(),
     options: z
@@ -154,7 +154,7 @@ export function registerIpc(d: IpcDeps): void {
       const m = req.media;
       const item = m && d.capture.item(m.sessionId, m.itemId);
       if (!m || !item) throw new AppError('PROBE_FAILED', 'This list of videos has closed. Fetch the page again.');
-      return d.jobs.addMedia(item, m.quality, req.dir);
+      return d.jobs.addMedia(item, m.quality, req.dir, { name: m.name });
     })
   );
   handle('job:pause', z.tuple([id]), (i) => wrap(() => d.jobs.pause(i)));

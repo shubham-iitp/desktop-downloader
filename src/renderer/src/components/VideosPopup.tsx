@@ -20,6 +20,8 @@ interface RowState {
   lines: string[];
   /** Quality keys already queued (rows are marked "Added"). */
   added: string[];
+  /** A title typed over the row's own (double-click the title); the file is named after it. */
+  name?: string;
 }
 
 const HUES = ['#3A4D6B', '#5A3B5E', '#2F5A4A', '#6B4A2F', '#4A4F5C', '#5C3A3A'];
@@ -81,7 +83,7 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
     const failures: string[] = [];
     for (const [itemId, quality] of pending) {
       // `url` is ignored for video jobs: the main process looks the row up in its own session.
-      const r = await window.dl.add({ kind: 'media', url: 'capture', dir: folder, media: { sessionId: capture.sessionId, itemId, quality } });
+      const r = await window.dl.add({ kind: 'media', url: 'capture', dir: folder, media: { sessionId: capture.sessionId, itemId, quality, name: st(itemId).name } });
       if (r.ok) set(itemId, (x) => ({ added: [...x.added, quality] }));
       else failures.push(r.error.message);
     }
@@ -200,6 +202,56 @@ function Group({ g, children }: { g: CaptureGroup; children: ReactNode }) {
   );
 }
 
+/** The row's title; double-click to rename the file it saves to (Enter or click away keeps it, Esc cancels). */
+function Title({ it, name, locked, rename }: { it: CaptureItem; name?: string; locked: boolean; rename: (name: string | undefined) => void }) {
+  const [editing, setEditing] = useState(false);
+  // Enter / Esc end the edit; the blur that follows as the field goes away must not save again.
+  const ended = useRef(false);
+  const shown = name ?? it.title;
+  if (editing) {
+    const done = (v: string | null) => {
+      if (ended.current) return;
+      ended.current = true;
+      setEditing(false);
+      if (v === null) return;
+      const t = v.replace(/\s+/g, ' ').trim();
+      rename(t && t !== it.title ? t : undefined);
+    };
+    return (
+      <input
+        className="input"
+        autoFocus
+        defaultValue={shown}
+        maxLength={200}
+        aria-label="File name"
+        onFocus={(e) => e.currentTarget.select()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') done(e.currentTarget.value);
+          else if (e.key === 'Escape') {
+            e.stopPropagation(); // Esc closes the popup otherwise
+            done(null);
+          }
+        }}
+        onBlur={(e) => done(e.currentTarget.value)}
+        style={{ fontWeight: 600, height: 28, fontSize: 13, flex: 1, minWidth: 0 }}
+      />
+    );
+  }
+  return (
+    <span
+      title={locked ? shown : `${shown}\nDouble-click to rename`}
+      onDoubleClick={() => {
+        if (locked) return;
+        ended.current = false;
+        setEditing(true);
+      }}
+      style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: locked ? undefined : 'text' }}
+    >
+      {shown}
+    </span>
+  );
+}
+
 function Row({
   it,
   st,
@@ -260,9 +312,7 @@ function Row({
       </div>
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <span title={it.title} style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {it.title}
-          </span>
+          <Title it={it} name={st.name} locked={added} rename={(name) => set(() => ({ name }))} />
           {st.added.length > 0 && (
             <span style={{ flex: 'none', fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, border: '1px solid var(--ok)', color: 'var(--ok)' }}>Added</span>
           )}

@@ -168,7 +168,8 @@ export interface AddJobRequest {
   /** Set by the "Download anyway" / "Add anyway" overrides. */
   force?: boolean;
   /** kind 'media': the popup row and quality. The main process looks up the URL and headers itself. */
-  media?: { sessionId: string; itemId: string; quality: string };
+  /** `name`: the title typed over the row's own (the quality tag and extension are added to it). */
+  media?: { sessionId: string; itemId: string; quality: string; name?: string };
   /** V5.1: a row of the "Download from your browser" popup (URL and cookies stay in the main process). */
   browserDl?: { itemId: string };
 }

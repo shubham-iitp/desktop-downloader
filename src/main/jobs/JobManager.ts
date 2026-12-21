@@ -25,7 +25,7 @@ import { toAria2Limit } from '@shared/limits';
 import type { Aria2Client, Aria2Event } from '../aria2/client';
 import type { Db } from '../db';
 import { globalAria2Options, type SettingsStore } from '../settings';
-import { fitFilename, sanitizeFilename } from '../probeParse';
+import { fitFilename, freeName, nameStem, sanitizeFilename, videoOnDisk } from '../probeParse';
 import { log } from '../log';
 import { infoHashFromMagnet, infoHashFromTorrent } from '../torrentHash';
 import { MediaRunner, VIDEO_SLOTS, videoBase, YTDLP_RESERVE } from '../ytdlp/runner';
@@ -167,7 +167,10 @@ export class JobManager extends EventEmitter {
     super();
     this.media = new MediaRunner({
       list: () => this.list(),
-      progress: (job) => this.markDirty(job),
+      progress: (job) => {
+        if (job.speed > 0) job.retries = 0; // bytes arrived: the next failure gets its full set of retries
+        this.markDirty(job);
+      },
       started: (job) => this.setStatus(job, 'active'),
       postprocessing: (job, note) => {
         job.postNote = note;
@@ -254,7 +257,7 @@ export class JobManager extends EventEmitter {
     } catch {
       throw new AppError('DISK_ERROR', `Can't write to ${dir}. Pick another folder.`);
     }
-    const name = sanitizeFilename(file.name) || 'telegram-file';
+    const name = freeName(dir, sanitizeFilename(file.name) || 'telegram-file', this.busyName(dir, false), '.part'.length);
     const dup = [...this.jobs.values()].find(
       (j) => isTg(j) && j.telegram?.msgId === file.ref.msgId && j.telegram.peer.id === file.ref.peer.id && j.status !== 'completed'
     );
@@ -552,7 +555,7 @@ export class JobManager extends EventEmitter {
       throw new AppError('PROBE_FAILED', 'Links need to start with http://, https://, ftp://, sftp:// or magnet:');
     }
 
-    const filename = req.filename ? fitFilename(dir, sanitizeFilename(req.filename)) : undefined;
+    let filename = req.filename ? fitFilename(dir, sanitizeFilename(req.filename)) : undefined;
     if (req.kind === 'file' && filename && !req.force) {
       const target = path.join(dir, filename);
       if (fs.existsSync(target) && !fs.existsSync(`${target}.aria2`)) {
@@ -560,6 +563,8 @@ export class JobManager extends EventEmitter {
         if (s.ifExists === 'ask') throw new AppError('FILE_EXISTS', `${filename} is already in this folder.`);
       }
     }
+    // Another download in the queue saves to this name: this one gets a number.
+    if (req.kind === 'file' && filename) filename = freeName(dir, filename, this.busyName(dir, false), '.aria2'.length);
 
     const now = Date.now();
     const resumable = req.resumable ?? true;
@@ -1055,6 +1060,18 @@ export class JobManager extends EventEmitter {
     await client.multicall(want.map((x, i): [string, ...unknown[]] => ['aria2.changePosition', x.gid, i, 'POS_SET']));
   }
 
+  /**
+   * Whether an unfinished job in `dir` saves to this name (two downloads writing one file break each
+   * other). yt-dlp picks the extension itself, so video names compare without it.
+   */
+  private busyName(dir: string, video: boolean): (name: string) => boolean {
+    const jobs = [...this.jobs.values()].filter((j) => j.outName && j.status !== 'completed' && j.status !== 'cancelled' && path.resolve(j.dir) === dir);
+    return (name) =>
+      jobs.some((j) =>
+        video || j.engine === 'ytdlp' ? nameStem(j.outName!) === nameStem(name) : j.outName!.toLowerCase() === name.toLowerCase()
+      );
+  }
+
   // ---------------------------------------------------------------- video jobs (V2)
 
   /**
@@ -1062,7 +1079,7 @@ export class JobManager extends EventEmitter {
    * yt-dlp entries and captured HLS / DASH run through yt-dlp; a captured progressive file
    * goes to aria2 with the captured headers, so it gets a segmented multi-connection download.
    */
-  async addMedia(item: ResolvedItem, quality: string, dirIn?: string, extra: { fromTelegram?: boolean } = {}): Promise<Job> {
+  async addMedia(item: ResolvedItem, quality: string, dirIn?: string, extra: { fromTelegram?: boolean; name?: string } = {}): Promise<Job> {
     const s = this.settings.get();
     const dir = path.resolve(dirIn || folderFor(s, 'videos'));
     try {
@@ -1074,12 +1091,29 @@ export class JobManager extends EventEmitter {
     const q = item.qualities.find((o) => o.key === quality);
     if (!q) throw new AppError('FORMAT_UNAVAILABLE', 'That quality isn’t offered for this video.');
     const dup = [...this.jobs.values()].find((j) => j.url === item.url && j.media?.quality === q.key && j.status !== 'completed');
-    if (dup) throw new AppError('FILE_EXISTS', `This video is already in your queue as “${dup.title}”.`);
+    // The same link at the same quality again: Skip and Ask refuse it; Rename and Overwrite add a
+    // second copy (numbered below, as the first one still owns its name).
+    if (dup && (s.ifExists === 'skip' || s.ifExists === 'ask')) throw new AppError('FILE_EXISTS', `This video is already in your queue as “${dup.title}”.`);
 
     const captured = item.type !== 'ytdlp';
     const aria2 = item.type === 'progressive';
     const ext = aria2 ? item.ext || 'mp4' : qualityExt(q.key);
-    const name = fitFilename(dir, `${sanitizeFilename(`${item.title}${qualityTag(q.key, q.label)}`) || 'video'}.${ext}`, 250, aria2 ? undefined : YTDLP_RESERVE);
+    const title = extra.name?.trim() || item.title;
+    const reserve = aria2 ? '.aria2'.length : YTDLP_RESERVE;
+    const fitted = fitFilename(dir, `${sanitizeFilename(`${title}${qualityTag(q.key, q.label)}`) || 'video'}.${ext}`, 250, reserve);
+    // A queued job saving to this name, or with "Rename" a finished file of that name: add a number.
+    const busy = this.busyName(dir, !aria2);
+    let entries: string[] = [];
+    if (s.ifExists === 'rename' && !aria2) {
+      try {
+        entries = fs.readdirSync(dir);
+      } catch {
+        /* checked writable above; nothing to compare with */
+      }
+    }
+    const onDisk = (n: string) =>
+      s.ifExists === 'rename' && (aria2 ? fs.existsSync(path.join(dir, n)) && !fs.existsSync(path.join(dir, `${n}.aria2`)) : videoOnDisk(entries, nameStem(n)));
+    const name = freeName(dir, fitted, (n) => busy(n) || onDisk(n), reserve);
     const now = Date.now();
     const job: Job = {
       id: crypto.randomUUID(),
