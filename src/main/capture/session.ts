@@ -248,7 +248,7 @@ class Session {
   /** V5: opened by the browser extension (no browser of our own). */
   fromExtension = false;
   /** Fetch videos on a link yt-dlp reads directly (no browser): what it found so far. */
-  fromLink?: { title?: string; total: number; unreadable: number };
+  fromLink?: { title?: string; total: number; unreadable: number; blocked?: boolean };
   /** Direct link rows: their place in the playlist (rows are shown in that order). */
   order = new Map<string, number>();
   /** V5: pages sent from the extension, in click order. A Fetch videos session they join is 'v2'. */
@@ -455,6 +455,12 @@ export class CaptureManager extends EventEmitter {
         s.fromLink = { ...s.fromLink!, title, total };
         s.scanTotal = total;
         log.info(`link: ${total} video${total === 1 ? '' : 's'} listed${title ? ` in “${title.slice(0, 80)}”` : ''}`);
+        this.emitSoon();
+      },
+      blocked: () => {
+        if (!alive()) return;
+        s.fromLink!.blocked = true;
+        log.warn(`link: YouTube asks to confirm this isn't a bot; reading stopped`);
         this.emitSoon();
       },
       entry: (index, info) => {

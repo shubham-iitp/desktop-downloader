@@ -213,15 +213,25 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
           <span className="muted">
             <NoVideo />
           </span>
-          <div style={{ fontSize: 16, fontWeight: 700 }}>{link ? 'yt-dlp couldn’t read any videos from this link' : 'No downloadable videos found on this page'}</div>
+          <div style={{ fontSize: 16, fontWeight: 700 }}>
+            {link?.blocked ? 'YouTube is asking to confirm you’re not a bot' : link ? 'yt-dlp couldn’t read any videos from this link' : 'No downloadable videos found on this page'}
+          </div>
           {link && (
-            <div className="muted" style={{ fontSize: 13, maxWidth: 420, lineHeight: 1.5 }}>
-              The video may be private, removed, or need a sign-in. Check the link opens in your browser.
+            <div className="muted" style={{ fontSize: 13, maxWidth: 460, lineHeight: 1.5 }}>
+              {link.blocked
+                ? 'YouTube is turning away downloads from your internet connection for now, usually after many videos were read quickly. It normally clears within a few hours: each try before then can make it last longer. Meanwhile, open the video in your browser and use the extension’s Download button.'
+                : 'The video may be private, removed, or need a sign-in. Check the link opens in your browser.'}
             </div>
           )}
           <button className="btn" onClick={() => onFetchAgain(capture.url)} style={{ marginTop: 6, height: 38, padding: '0 16px', borderRadius: 10, fontWeight: 600 }}>
             Fetch again
           </button>
+        </div>
+      )}
+      {link?.blocked && items.length > 0 && (
+        <div role="status" style={{ margin: '12px 0 0', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--warn)', fontSize: 13, lineHeight: 1.5 }}>
+          <b style={{ color: 'var(--warn)' }}>YouTube stopped answering after {items.length} of {link.total} videos</b> (it’s asking to confirm you’re not a bot). The
+          videos below can be added. Fetch the playlist again in a few hours for the rest.
         </div>
       )}
       {!groups && items.map(row)}

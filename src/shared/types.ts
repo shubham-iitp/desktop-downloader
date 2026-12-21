@@ -261,8 +261,9 @@ export interface CaptureUpdate {
   /**
    * Fetch videos on a link yt-dlp reads directly (no browser): the playlist's title, how many
    * videos it lists (0 until listed), and how many couldn't be read (private, removed).
+   * `blocked`: YouTube answered "confirm you're not a bot", so reading stopped.
    */
-  fromLink?: { title?: string; total: number; unreadable: number };
+  fromLink?: { title?: string; total: number; unreadable: number; blocked?: boolean };
 }
 
 export type CaptureStartError = 'NO_BROWSER' | 'NO_START' | 'BUSY' | 'BAD_URL';

@@ -5,6 +5,7 @@ import {
   formatSize,
   hlsHasDrm,
   isoDuration,
+  isBotCheck,
   mapVideoFailure,
   mapYtdlpError,
   pagesToScan,
@@ -266,6 +267,12 @@ describe('yt-dlp jobs', () => {
     expect(mapYtdlpError('[youtube] x: Requested format is not available. Use --list-formats')).toBe('FORMAT_UNAVAILABLE');
     expect(mapYtdlpError('Postprocessing: Conversion failed!')).toBe('MERGE_FAILED');
     expect(mapYtdlpError('[generic] Unsupported URL: https://x')).toBe('EXTRACTOR');
+  });
+
+  it("recognises YouTube's bot check", () => {
+    expect(isBotCheck('ERROR: [youtube] vZjp3pepAcg: Sign in to confirm you’re not a bot. Use --cookies-from-browser')).toBe(true);
+    expect(isBotCheck("ERROR: [youtube] x: Sign in to confirm you're not a bot.")).toBe(true);
+    expect(isBotCheck('ERROR: [youtube] x: Private video. Sign in if you\'ve been granted access')).toBe(false);
   });
 
   it('retries a segment yt-dlp lost while downloading several at once', () => {

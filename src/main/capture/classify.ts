@@ -494,6 +494,9 @@ export function postNote(postprocessor?: string): string | undefined {
   }
 }
 
+/** YouTube's "Sign in to confirm you're not a bot": it refuses reads without cookies from this connection for a while. */
+export const isBotCheck = (message: string) => /confirm you.{1,3}re not a bot/i.test(message);
+
 /** Maps a yt-dlp ERROR line to the app's error codes (tech doc: V2 errors). */
 export function mapYtdlpError(message: string): ErrorCode {
   const m = message.toLowerCase();

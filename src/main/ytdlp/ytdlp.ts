@@ -6,7 +6,7 @@ import type { EngineInfo, EnginesStatus } from '@shared/types';
 import { binDir, bundledYtdlp, denoPath, ffmpegPath, updatedYtdlp, ytdlpPath, ytdlpUpdateDir } from '../bin';
 import { runHelper } from '../proc';
 import { log } from '../log';
-import type { YtInfo } from '../capture/classify';
+import { isBotCheck, type YtInfo } from '../capture/classify';
 
 /** Arguments every yt-dlp call gets (tech doc: ignore user config, bundled Deno and ffmpeg). */
 export function baseArgs(): string[] {
@@ -14,14 +14,24 @@ export function baseArgs(): string[] {
 }
 
 const MAX_ENTRIES = 25;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function dumpJson(url: string, cookieFile: string | undefined, flat: boolean, timeoutMs: number, extra: string[] = []): Promise<YtInfo | undefined> {
+async function dumpJson(
+  url: string,
+  cookieFile: string | undefined,
+  flat: boolean,
+  timeoutMs: number,
+  extra: string[] = [],
+  /** Receives yt-dlp's ERROR line when the read fails. */
+  failed?: (message: string) => void
+): Promise<YtInfo | undefined> {
   const args = [...baseArgs(), '-J', '--no-progress', ...(flat ? ['--flat-playlist'] : []), ...(cookieFile ? ['--cookies', cookieFile] : []), ...extra, '--', url];
   const { promise } = runHelper(ytdlpPath(), args, { timeoutMs, lowPriority: true });
   const r = await promise;
   if (r.code !== 0 || !r.stdout.trim()) {
     const msg = r.stderr.split(/\r?\n/).find((l) => l.startsWith('ERROR:'));
     if (msg) log.info(`yt-dlp scan: ${msg.slice(0, 300)}`);
+    failed?.(msg ?? '');
     return undefined;
   }
   try {
@@ -65,14 +75,20 @@ export async function scanPage(url: string, cookieFile?: string): Promise<YtInfo
 
 /** Videos read from one playlist link (Videos › Fetch videos on a direct link). */
 export const LINK_MAX_ENTRIES = 200;
-/** Videos of a playlist read at once (YouTube takes about 10 s a video: 6 at once keeps 200 near 6 minutes). */
-const LINK_CONCURRENCY = 6;
+/**
+ * Videos of a playlist read at once, and the pause each reader takes between videos: reading
+ * many videos quickly makes YouTube ask "confirm you're not a bot" for hours.
+ */
+const LINK_CONCURRENCY = 3;
+const LINK_PAUSE_MS = 2_000;
 
 export interface LinkHooks {
   /** The link was listed: its title, and how many videos will be read (1 for a single video). */
   listed(title: string | undefined, total: number): void;
   /** One video read, at its place in the playlist (`info` undefined: private, removed or unreadable). */
   entry(index: number, info: YtInfo | undefined): void;
+  /** YouTube answered with its bot check: reading stops (more requests only prolong the block). */
+  blocked(): void;
   /** Whether to keep going (false once the popup is closed). */
   alive(): boolean;
 }
@@ -84,7 +100,13 @@ export interface LinkHooks {
  */
 export async function readLink(url: string, playlist: boolean | undefined, hooks: LinkHooks): Promise<void> {
   const mode = playlist === undefined ? [] : [playlist ? '--yes-playlist' : '--no-playlist'];
-  const top = await dumpJson(url, undefined, true, 120_000, [...mode, '--playlist-end', String(LINK_MAX_ENTRIES)]);
+  let bot = false;
+  const failed = (msg: string) => {
+    if (bot || !isBotCheck(msg)) return;
+    bot = true;
+    hooks.blocked();
+  };
+  const top = await dumpJson(url, undefined, true, 120_000, [...mode, '--playlist-end', String(LINK_MAX_ENTRIES)], failed);
   if (!top) {
     hooks.listed(undefined, 0);
     return;
@@ -97,21 +119,25 @@ export async function readLink(url: string, playlist: boolean | undefined, hooks
   const entries = top.entries.slice(0, LINK_MAX_ENTRIES);
   hooks.listed(top.title, entries.length);
   let next = 0;
-  const worker = async () => {
-    while (next < entries.length && hooks.alive()) {
+  const worker = async (n: number) => {
+    // Readers start a moment apart, and pause between videos.
+    await sleep(n * 700);
+    while (next < entries.length && hooks.alive() && !bot) {
       const i = next++;
       const e = entries[i];
       const link = e && (e.webpage_url || e.url);
       let info: YtInfo | undefined;
       if (e?.formats?.length) info = e;
       else if (link && /^https?:\/\//i.test(link)) {
-        const full = await dumpJson(link, undefined, false, 90_000, ['--no-playlist']);
+        const full = await dumpJson(link, undefined, false, 90_000, ['--no-playlist'], failed);
         if (full?.formats?.length || full?.url) info = full;
       }
+      if (bot) break; // not "unreadable": YouTube refused, the video may be fine
       if (hooks.alive()) hooks.entry(i, info);
+      if (next < entries.length) await sleep(LINK_PAUSE_MS);
     }
   };
-  await Promise.all(Array.from({ length: LINK_CONCURRENCY }, worker));
+  await Promise.all(Array.from({ length: LINK_CONCURRENCY }, (_, n) => worker(n)));
 }
 
 // ---------------------------------------------------------------- versions and updates
