@@ -4,6 +4,7 @@ import { FolderFooter, PopupFrame, SkeletonRow } from './PopupFrame';
 import type { CaptureGroup, CaptureItem, CaptureUpdate, Settings } from '@shared/types';
 import { Check, Chevron, NoVideo, PlayFilled, WinClose } from '../icons';
 import { useDismiss } from '../hooks';
+import { closestQuality, qualityUnion } from '@shared/directLinks';
 
 interface Props {
   capture: CaptureUpdate;
@@ -41,8 +42,15 @@ export function duration(sec?: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
 }
 
-/** Captured HLS / DASH streams start unticked (often long and large); everything else ticked. */
-const initialRow = (it: CaptureItem): RowState => ({ on: it.type !== 'hls' && it.type !== 'dash', lines: [it.defaultQuality], added: [] });
+/**
+ * Captured HLS / DASH streams start unticked (often long and large); everything else ticked.
+ * `all`: the "Quality for all" choice, which rows arriving later follow too.
+ */
+const initialRow = (it: CaptureItem, all = ''): RowState => ({
+  on: it.type !== 'hls' && it.type !== 'dash',
+  lines: [all ? closestQuality(all, it.qualities) : it.defaultQuality],
+  added: []
+});
 
 /**
  * "Videos found": opens the moment the capture session ends and fills in while scans run.
@@ -54,20 +62,44 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
   const [folder, setFolder] = useState(folderFor(settings, 'videos'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /** "Quality for all" (top of the list): '' until picked. */
+  const [allQ, setAllQ] = useState('');
   const closeQ = useCallback(() => setOpenQ(''), []);
 
   // New rows arrive while scanning; keep the user's choices for the ones already shown.
   useEffect(() => {
     setRows((prev) => {
       const next = { ...prev };
-      for (const it of capture.items) if (!next[it.id]) next[it.id] = initialRow(it);
+      for (const it of capture.items) if (!next[it.id]) next[it.id] = initialRow(it, allQ);
       return next;
     });
-  }, [capture.items]);
+  }, [capture.items, allQ]);
 
   const scanning = capture.phase === 'scanning';
   const items = capture.items;
-  const st = (id: string) => rows[id] ?? initialRow(items.find((i) => i.id === id)!);
+  const st = (id: string) => rows[id] ?? initialRow(items.find((i) => i.id === id)!, allQ);
+  // "Quality for all": every row not queued yet switches to it (or the closest it offers).
+  const pickAll = (k: string) => {
+    setAllQ(k);
+    setOpenQ('');
+    setRows((prev) => {
+      const next = { ...prev };
+      for (const it of items) {
+        const r = next[it.id] ?? initialRow(it, k);
+        if (r.added.length) continue;
+        next[it.id] = { ...r, lines: [closestQuality(k, it.qualities)] };
+      }
+      return next;
+    });
+  };
+  const open = items.filter((it) => !st(it.id).added.length);
+  const allOn = open.length > 0 && open.every((it) => st(it.id).on);
+  const tickAll = (on: boolean) => setRows((prev) => {
+    const next = { ...prev };
+    for (const it of open) next[it.id] = { ...(next[it.id] ?? initialRow(it, allQ)), on };
+    return next;
+  });
+  const allOptions = useMemo(() => qualityUnion(items.map((it) => it.qualities)), [items]);
   const pending = useMemo(
     () => items.flatMap((it) => (st(it.id).on ? st(it.id).lines.filter((q) => !st(it.id).added.includes(q)).map((q) => [it.id, q] as const) : [])),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -96,9 +128,55 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
   const pages = capture.progress.total;
   const groups = capture.groups;
   const plural = (n: number) => `${n} page${n === 1 ? '' : 's'}`;
-  const sub = groups
-    ? `Sent from the browser extension${groups.some((g) => g.key === 'v2') ? ' and a Fetch videos session' : ''} · ${plural(groups.length)}`
-    : `From ${plural(pages)} you visited in ${capture.browserName}`;
+  const link = capture.fromLink;
+  const videos = (n: number) => `${n} video${n === 1 ? '' : 's'}`;
+  const sub = link
+    ? [link.title || hostName(capture.url), link.total > 1 ? videos(link.total) : '', link.unreadable ? `${link.unreadable} couldn’t be read (private or removed)` : '']
+        .filter(Boolean)
+        .join(' · ')
+    : groups
+      ? `Sent from the browser extension${groups.some((g) => g.key === 'v2') ? ' and a Fetch videos session' : ''} · ${plural(groups.length)}`
+      : `From ${plural(pages)} you visited in ${capture.browserName}`;
+  const progress = !scanning
+    ? undefined
+    : link
+      ? link.total > 1
+        ? { text: `Reading videos · ${capture.progress.done} of ${link.total}`, pct: Math.round((capture.progress.done / link.total) * 100) }
+        : { text: 'Reading the link…' }
+      : { text: `Scanning ${capture.progress.done} of ${pages} page${pages === 1 ? '' : 's'}…`, pct: Math.round((capture.progress.done / Math.max(1, pages)) * 100) };
+  const allLabel = allQ ? (allOptions.find((o) => o.key === allQ)?.label ?? allQ) : 'Each video’s own';
+  const head =
+    items.length > 1 ? (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginTop: 12 }}>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={allOn}
+            onChange={() => tickAll(!allOn)}
+            aria-label="Select all"
+            style={{ accentColor: 'var(--accent)', width: 16, height: 16, margin: 0, cursor: 'pointer' }}
+          />
+          Select all
+        </label>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="muted" style={{ fontSize: 13 }}>
+            Quality for all
+          </span>
+          <QualityLine
+            open={openQ === 'all'}
+            toggle={() => setOpenQ(openQ === 'all' ? '' : 'all')}
+            close={closeQ}
+            multi
+            disabled={false}
+            label={allLabel}
+            removable={false}
+            remove={() => {}}
+            options={allOptions.map((o) => ({ key: o.key, name: o.label, size: '', on: o.key === allQ, taken: false }))}
+            pick={pickAll}
+          />
+        </div>
+      </div>
+    ) : undefined;
   const row = (it: CaptureItem) => <Row key={it.id} it={it} st={st(it.id)} set={(fn) => set(it.id, fn)} openQ={openQ} setOpenQ={setOpenQ} closeQ={closeQ} />;
   return (
     <PopupFrame
@@ -108,11 +186,8 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
       closeLabel="Close and discard anything not added"
       onClose={onClose}
       escapeBlocked={!!openQ}
-      progress={
-        scanning
-          ? { text: `Scanning ${capture.progress.done} of ${pages} page${pages === 1 ? '' : 's'}…`, pct: Math.round((capture.progress.done / Math.max(1, pages)) * 100) }
-          : undefined
-      }
+      progress={progress}
+      head={head}
       footer={
         <FolderFooter
           id="pop-dir"
@@ -138,7 +213,12 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
           <span className="muted">
             <NoVideo />
           </span>
-          <div style={{ fontSize: 16, fontWeight: 700 }}>No downloadable videos found on this page</div>
+          <div style={{ fontSize: 16, fontWeight: 700 }}>{link ? 'yt-dlp couldn’t read any videos from this link' : 'No downloadable videos found on this page'}</div>
+          {link && (
+            <div className="muted" style={{ fontSize: 13, maxWidth: 420, lineHeight: 1.5 }}>
+              The video may be private, removed, or need a sign-in. Check the link opens in your browser.
+            </div>
+          )}
           <button className="btn" onClick={() => onFetchAgain(capture.url)} style={{ marginTop: 6, height: 38, padding: '0 16px', borderRadius: 10, fontWeight: 600 }}>
             Fetch again
           </button>
@@ -474,4 +554,12 @@ export function QualityLine(p: {
       )}
     </div>
   );
+}
+
+function hostName(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
 }

@@ -258,6 +258,11 @@ export interface CaptureUpdate {
   groups?: CaptureGroup[];
   /** V5: the popup was opened by the browser extension. */
   fromExtension?: boolean;
+  /**
+   * Fetch videos on a link yt-dlp reads directly (no browser): the playlist's title, how many
+   * videos it lists (0 until listed), and how many couldn't be read (private, removed).
+   */
+  fromLink?: { title?: string; total: number; unreadable: number };
 }
 
 export type CaptureStartError = 'NO_BROWSER' | 'NO_START' | 'BUSY' | 'BAD_URL';

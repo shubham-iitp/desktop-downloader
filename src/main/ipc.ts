@@ -243,6 +243,9 @@ export function registerIpc(d: IpcDeps): void {
     return d.settings.get();
   });
   handle('capture:start', z.tuple([z.object({ url: z.string().min(1).max(8192), browserId }).strict()]), (req) => d.capture.start(req.url, req.browserId));
+  handle('capture:fetchLink', z.tuple([z.object({ url: z.string().min(1).max(8192), playlist: z.boolean().optional() }).strict()]), (req) =>
+    d.capture.fetchLink(req.url, req.playlist)
+  );
   handle('capture:end', z.tuple([z.string().uuid()]), (sid) => d.capture.end(sid));
   handle('capture:discard', z.tuple([z.string().uuid()]), (sid) => d.capture.discard(sid));
   handle('capture:current', null, () => d.capture.current());

@@ -27,7 +27,8 @@ import {
   type CdpCookie,
   type YtInfo
 } from './classify';
-import { readStream, scanPage } from '../ytdlp/ytdlp';
+import { readLink, readStream, scanPage } from '../ytdlp/ytdlp';
+import { topQuality } from '@shared/directLinks';
 import { ffmpegPath, ffprobePath } from '../bin';
 import { runHelper } from '../proc';
 import { killTree, spawnHelper } from '../proc';
@@ -246,6 +247,10 @@ class Session {
   pending = 0;
   /** V5: opened by the browser extension (no browser of our own). */
   fromExtension = false;
+  /** Fetch videos on a link yt-dlp reads directly (no browser): what it found so far. */
+  fromLink?: { title?: string; total: number; unreadable: number };
+  /** Direct link rows: their place in the playlist (rows are shown in that order). */
+  order = new Map<string, number>();
   /** V5: pages sent from the extension, in click order. A Fetch videos session they join is 'v2'. */
   groups: Group[] = [];
   /** Group for rows the Fetch videos session itself finds, once extension pages have joined it. */
@@ -414,6 +419,58 @@ export class CaptureManager extends EventEmitter {
         this.settle(s);
       });
     this.emitSoon();
+    return { sessionId: s.id };
+  }
+
+  /**
+   * Fetch videos on a link yt-dlp reads directly (see DIRECT_DOMAINS): no browser. The popup opens
+   * at once and fills in as yt-dlp reads the video, or each video of the playlist in order.
+   * `playlist`: for a video opened inside a playlist, the user's choice (whole playlist or not).
+   */
+  fetchLink(url: string, playlist?: boolean): { sessionId: string } | { error: CaptureStartError } {
+    if (this.running) return { error: 'BUSY' };
+    let u: URL;
+    try {
+      u = new URL(url.trim());
+    } catch {
+      return { error: 'BAD_URL' };
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return { error: 'BAD_URL' };
+    fs.mkdirSync(this.tmpDir, { recursive: true });
+    const s = new Session(u.toString(), { id: 'yt-dlp', name: 'yt-dlp', path: '', custom: false }, this.tmpDir);
+    s.fromLink = { total: 0, unreadable: 0 };
+    s.phase = 'scanning';
+    s.shown = true;
+    s.scanTotal = 0;
+    s.pending = 1;
+    this.discardOld();
+    this.session = s;
+    this.emitSoon();
+    const alive = () => this.session === s;
+    log.info(`link: reading ${shortUrl(s.url)}${playlist === undefined ? '' : playlist ? ' (whole playlist)' : ' (this video only)'}`);
+    void readLink(s.url, playlist, {
+      alive,
+      listed: (title, total) => {
+        if (!alive()) return;
+        s.fromLink = { ...s.fromLink!, title, total };
+        s.scanTotal = total;
+        log.info(`link: ${total} video${total === 1 ? '' : 's'} listed${title ? ` in “${title.slice(0, 80)}”` : ''}`);
+        this.emitSoon();
+      },
+      entry: (index, info) => {
+        if (!alive()) return;
+        if (info) this.addYtdlp(s, [info], s.url, undefined, undefined, index);
+        else s.fromLink!.unreadable++;
+        s.scanDone++;
+        this.emitSoon();
+      }
+    })
+      .catch((e) => log.warn('link: read failed', e))
+      .finally(() => {
+        s.pending--;
+        this.settle(s);
+        if (alive()) log.info(`link: done, ${s.rows.size} video(s) listed, ${s.fromLink!.unreadable} couldn't be read`);
+      });
     return { sessionId: s.id };
   }
 
@@ -765,7 +822,7 @@ export class CaptureManager extends EventEmitter {
    * `top`: the browser tab a page sent from the extension was in. Its rows name that page, not
    * the embedded player's site, and take its title when the player's is only an id or a file name.
    */
-  private addYtdlp(s: Session, infos: YtInfo[], page: string, group?: string, top?: { url: string; title: string }): void {
+  private addYtdlp(s: Session, infos: YtInfo[], page: string, group?: string, top?: { url: string; title: string }, order?: number): void {
     if (this.session !== s) return;
     for (const info of infos) {
       const qualities = ytdlpQualities(info);
@@ -779,7 +836,10 @@ export class CaptureManager extends EventEmitter {
       const found = top ? shortUrl(top.url) : hostOf(page) !== host ? `${host} · found on ${shortUrl(page)}` : host;
       const title = top && !looksLikeTitle(info.title, host) ? top.title : info.title || host;
       s.items.set(id, { id, type: 'ytdlp', title, url: link, pageUrl: page, qualities, headers: [], cookieFile: s.cookieFile });
-      s.rows.set(id, { id, type: 'ytdlp', title, source: found, duration: info.duration ?? undefined, qualities, defaultQuality: defaultQuality(qualities), group: group ?? s.defaultGroup });
+      // A direct link starts every video at its highest quality; a browsing session at 1080p.
+      const initial = s.fromLink ? topQuality(qualities) : defaultQuality(qualities);
+      if (order !== undefined) s.order.set(id, order);
+      s.rows.set(id, { id, type: 'ytdlp', title, source: found, duration: info.duration ?? undefined, qualities, defaultQuality: initial, group: group ?? s.defaultGroup });
       void thumbnailData(info.thumbnail).then((t) => {
         const row = s.rows.get(id);
         if (t && row) {
@@ -985,8 +1045,9 @@ export class CaptureManager extends EventEmitter {
       pages,
       mediaSeen: s.mediaSeen,
       progress: { done: Math.min(s.scanDone, s.scanTotal), total: s.scanTotal },
-      items: [...s.rows.values()],
+      items: s.fromLink ? [...s.rows.values()].sort((a, b) => (s.order.get(a.id) ?? 0) - (s.order.get(b.id) ?? 0)) : [...s.rows.values()],
       fromExtension: s.fromExtension || undefined,
+      fromLink: s.fromLink ? { ...s.fromLink } : undefined,
       groups: s.groups.length ? this.groupSnapshot(s) : undefined
     };
   }

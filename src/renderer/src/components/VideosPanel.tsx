@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { Browser, CaptureUpdate, Settings } from '@shared/types';
 import { Chevron, Clipboard, Folder, VideoIcon, WinClose } from '../icons';
 import { useDismiss } from '../hooks';
+import { isDirectLink, isVideoInPlaylist } from '@shared/directLinks';
 
 interface Props {
   settings: Settings;
@@ -75,6 +76,8 @@ export function VideosPanel({ settings, capture, link, setLink, picked, setPicke
   const [err, setErr] = useState<Err | null>(null);
   const [linkErr, setLinkErr] = useState('');
   const [starting, setStarting] = useState(false);
+  /** A video inside a playlist was pasted: ask "Just this video" or "Whole playlist". */
+  const [askList, setAskList] = useState(false);
   const closeMenu = useCallback(() => setMenu(false), []);
   const menuRef = useDismiss<HTMLDivElement>(menu, closeMenu);
 
@@ -125,11 +128,33 @@ export function VideosPanel({ settings, capture, link, setLink, picked, setPicke
   const session = capture && (capture.phase === 'starting' || capture.phase === 'browsing') ? capture : null;
   const browsing = session?.phase === 'browsing';
   const valid = /^https?:\/\/\S+$/i.test(link.trim());
-  const canStart = !!cur && valid && !starting && !session;
+  // Sites in DIRECT_DOMAINS (YouTube) are read by yt-dlp without a browser.
+  const direct = valid && isDirectLink(link);
+  const canStart = (direct || !!cur) && valid && !starting && !session;
+
+  const fetchDirect = async (playlist?: boolean) => {
+    setAskList(false);
+    setStarting(true);
+    setErr(null);
+    try {
+      const r = await window.dl.fetchLink(link.trim(), playlist);
+      if ('error' in r) {
+        if (r.error === 'BAD_URL') setLinkErr('Paste a page link that starts with http:// or https://');
+        else if (r.error === 'BUSY') setErr({ title: 'A capture session is already running', msg: 'End it before fetching another page.', browse: false });
+      }
+    } finally {
+      setStarting(false);
+    }
+  };
 
   const start = async () => {
-    if (!cur) return setErr(NO_BROWSER);
     if (!valid) return setLinkErr('Paste a page link that starts with http:// or https://');
+    if (direct) {
+      if (isVideoInPlaylist(link)) setAskList(true);
+      else await fetchDirect();
+      return;
+    }
+    if (!cur) return setErr(NO_BROWSER);
     setStarting(true);
     setErr(null);
     try {
@@ -222,6 +247,11 @@ export function VideosPanel({ settings, capture, link, setLink, picked, setPicke
               style={{ resize: 'none', fontSize: 12, lineHeight: 1.5 }}
             />
             {linkErr && <div style={{ fontSize: 12, color: 'var(--err)' }}>{linkErr}</div>}
+            {direct && !linkErr && (
+              <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
+                yt-dlp reads this link directly: no browser opens.
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="btn" onClick={() => void paste()} style={{ flex: 1, height: 34, fontSize: 13 }}>
                 <Clipboard />
@@ -243,6 +273,7 @@ export function VideosPanel({ settings, capture, link, setLink, picked, setPicke
             </div>
           </div>
 
+          {!direct && (
           <div ref={menuRef} style={{ display: 'flex', flexDirection: 'column', gap: 6, position: 'relative' }}>
             <span id="cap-browser-lbl" className="label">
               Browser
@@ -302,6 +333,8 @@ export function VideosPanel({ settings, capture, link, setLink, picked, setPicke
             )}
           </div>
 
+          )}
+
           {err && (
             <div role="alert" style={{ border: '1px solid var(--err)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--err)' }}>{err.title}</div>
@@ -318,13 +351,17 @@ export function VideosPanel({ settings, capture, link, setLink, picked, setPicke
 
           <button className="btn-primary" onClick={() => void start()} disabled={!canStart} style={{ height: 44, fontSize: 14, ...(canStart ? {} : disabledBtn) }}>
             <VideoIcon />
-            {starting || session ? `Opening ${cur?.name ?? 'the browser'}…` : 'Fetch videos'}
+            {direct ? (starting ? 'Reading link…' : 'Fetch videos') : starting || session ? `Opening ${cur?.name ?? 'the browser'}…` : 'Fetch videos'}
           </button>
-          <div className="muted" style={{ fontSize: 12, lineHeight: 1.5, marginTop: -6 }}>
-            The browser opens with the app's own profile, so your everyday browser isn't touched. Logins you make there are kept for next time.
-          </div>
+          {!direct && (
+            <div className="muted" style={{ fontSize: 12, lineHeight: 1.5, marginTop: -6 }}>
+              The browser opens with the app's own profile, so your everyday browser isn't touched. Logins you make there are kept for next time.
+            </div>
+          )}
         </>
       )}
+
+      {askList && <PlaylistChoice onPick={(whole) => void fetchDirect(whole)} onCancel={() => setAskList(false)} />}
 
       {browsing && session && (
         <>
@@ -379,6 +416,48 @@ function Stat({ n, label }: { n: number; label: string }) {
       <div style={{ fontSize: 20, fontWeight: 700 }}>{n}</div>
       <div className="muted" style={{ fontSize: 11 }}>
         {label}
+      </div>
+    </div>
+  );
+}
+
+/** A video opened inside a playlist: download just it, or every video of the playlist. Esc cancels. */
+function PlaylistChoice({ onPick, onCancel }: { onPick: (whole: boolean) => void; onCancel: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+  return (
+    <div className="overlay">
+      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="pl-title" className="dialog" style={{ outline: 'none' }}>
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+          <h2 id="pl-title" style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
+            This video is part of a playlist
+          </h2>
+          <button
+            aria-label="Cancel"
+            onClick={onCancel}
+            style={{ width: 30, height: 30, margin: '-4px -6px 0 0', border: 0, borderRadius: 8, background: 'transparent', color: 'var(--muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          >
+            <WinClose w={1.4} />
+          </button>
+        </div>
+        <div className="muted" style={{ fontSize: 13, lineHeight: 1.5 }}>
+          Fetch only this video, or every video in the playlist (up to 200)? You pick the quality next.
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, paddingTop: 4 }}>
+          <button className="btn" onClick={() => onPick(false)} style={{ height: 44, width: '100%', padding: '0 12px', borderRadius: 10, fontWeight: 600 }}>
+            Just this video
+          </button>
+          <button className="btn-primary" onClick={() => onPick(true)} style={{ height: 44, width: '100%', padding: '0 12px' }}>
+            Whole playlist
+          </button>
+        </div>
       </div>
     </div>
   );

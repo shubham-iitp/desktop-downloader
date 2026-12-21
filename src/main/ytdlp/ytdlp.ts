@@ -63,6 +63,57 @@ export async function scanPage(url: string, cookieFile?: string): Promise<YtInfo
   return out;
 }
 
+/** Videos read from one playlist link (Videos › Fetch videos on a direct link). */
+export const LINK_MAX_ENTRIES = 200;
+/** Videos of a playlist read at once (YouTube takes about 10 s a video: 6 at once keeps 200 near 6 minutes). */
+const LINK_CONCURRENCY = 6;
+
+export interface LinkHooks {
+  /** The link was listed: its title, and how many videos will be read (1 for a single video). */
+  listed(title: string | undefined, total: number): void;
+  /** One video read, at its place in the playlist (`info` undefined: private, removed or unreadable). */
+  entry(index: number, info: YtInfo | undefined): void;
+  /** Whether to keep going (false once the popup is closed). */
+  alive(): boolean;
+}
+
+/**
+ * Reads a link yt-dlp supports directly: one video, or a playlist's videos one by one with their
+ * formats (LINK_CONCURRENCY at a time, at most LINK_MAX_ENTRIES). `playlist` picks between the two for a video
+ * opened inside a playlist; undefined lets yt-dlp decide from the link.
+ */
+export async function readLink(url: string, playlist: boolean | undefined, hooks: LinkHooks): Promise<void> {
+  const mode = playlist === undefined ? [] : [playlist ? '--yes-playlist' : '--no-playlist'];
+  const top = await dumpJson(url, undefined, true, 120_000, [...mode, '--playlist-end', String(LINK_MAX_ENTRIES)]);
+  if (!top) {
+    hooks.listed(undefined, 0);
+    return;
+  }
+  if (top._type !== 'playlist' || !top.entries) {
+    hooks.listed(top.title, 1);
+    hooks.entry(0, top.formats?.length || top.url ? top : undefined);
+    return;
+  }
+  const entries = top.entries.slice(0, LINK_MAX_ENTRIES);
+  hooks.listed(top.title, entries.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < entries.length && hooks.alive()) {
+      const i = next++;
+      const e = entries[i];
+      const link = e && (e.webpage_url || e.url);
+      let info: YtInfo | undefined;
+      if (e?.formats?.length) info = e;
+      else if (link && /^https?:\/\//i.test(link)) {
+        const full = await dumpJson(link, undefined, false, 90_000, ['--no-playlist']);
+        if (full?.formats?.length || full?.url) info = full;
+      }
+      if (hooks.alive()) hooks.entry(i, info);
+    }
+  };
+  await Promise.all(Array.from({ length: LINK_CONCURRENCY }, worker));
+}
+
 // ---------------------------------------------------------------- versions and updates
 
 const DAY = 86_400_000;

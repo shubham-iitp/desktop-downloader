@@ -52,6 +52,7 @@ const api: DownloaderApi = {
   addBrowser: () => ipcRenderer.invoke('capture:addBrowser'),
   removeBrowser: (id) => ipcRenderer.invoke('capture:removeBrowser', id),
   startCapture: (url, browserId) => ipcRenderer.invoke('capture:start', { url, browserId }),
+  fetchLink: (url, playlist) => ipcRenderer.invoke('capture:fetchLink', { url, playlist }),
   endCapture: (sid) => ipcRenderer.invoke('capture:end', sid),
   discardCapture: (sid) => ipcRenderer.invoke('capture:discard', sid),
   currentCapture: () => ipcRenderer.invoke('capture:current'),

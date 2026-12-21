@@ -77,6 +77,8 @@ export interface DownloaderApi {
   addBrowser(): Promise<Browser | { error: 'NOT_CHROMIUM' } | null>;
   removeBrowser(id: string): Promise<Settings>;
   startCapture(url: string, browserId: string): Promise<{ sessionId: string } | { error: CaptureStartError; message?: string }>;
+  /** Fetch videos on a link yt-dlp reads directly (no browser). `playlist`: whole playlist or just the video. */
+  fetchLink(url: string, playlist?: boolean): Promise<{ sessionId: string } | { error: CaptureStartError; message?: string }>;
   endCapture(sessionId: string): Promise<void>;
   discardCapture(sessionId: string): Promise<void>;
   currentCapture(): Promise<CaptureUpdate | null>;
