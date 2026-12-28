@@ -2,8 +2,10 @@ import { useCallback, useMemo, useState, type CSSProperties } from 'react';
 import type { Settings, Tab, TelegramFetchUpdate, TelegramItem, TelegramItemSrc, TelegramItemType } from '@shared/types';
 import { folderFor } from '@shared/types';
 import { formatBytes } from '@shared/limits';
+import { matchesSearch, sizeFromLabel, sortItems, type SortKey } from '@shared/pickerList';
 import { SendIcon, TypeIcon } from '../icons';
 import { FolderFooter, PopupFrame, SkeletonRow } from './PopupFrame';
+import { HiddenNote, NoMatches, PickerBar } from './PickerBar';
 import { QualityLine } from './VideosPopup';
 
 interface Props {
@@ -22,6 +24,14 @@ const TYPES: [TelegramItemType | 'all', string][] = [
   ['doc', 'Documents'],
   ['link', 'Links'],
   ['torrent', 'Torrents']
+];
+const SORTS: [SortKey, string][] = [
+  ['date-desc', 'Newest first'],
+  ['date', 'Oldest first'],
+  ['name', 'Name (A to Z)'],
+  ['name-desc', 'Name (Z to A)'],
+  ['size', 'Smallest first'],
+  ['size-desc', 'Largest first']
 ];
 const ICON_BG: Record<TelegramItemType, string> = { video: '#C2185B', audio: '#7B1FA2', doc: '#455A64', link: '#1565C0', torrent: '#2E7D32' };
 const DEST: Record<TelegramItemSrc, [string, Tab]> = {
@@ -59,18 +69,30 @@ export function TelegramPopup({ update, groupName, settings, onClose, onAdded }:
   const [off, setOff] = useState<Record<string, boolean>>({});
   const [qual, setQual] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<TelegramItemType | 'all'>('all');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<SortKey>('date-desc');
   const [openQ, setOpenQ] = useState('');
   const [folder, setFolder] = useState(folderFor(settings, 'telegram'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const closeQ = useCallback(() => setOpenQ(''), []);
 
-  const items = update.items;
+  // Rows are queued in the order shown.
+  const items = useMemo(
+    () =>
+      sortItems(update.items, sort, (x) => {
+        const q = qual[x.id] ?? x.defaultQuality;
+        return { name: x.name, date: x.when, size: x.size ?? sizeFromLabel(x.qualities?.find((o) => o.key === q)?.size) };
+      }),
+    [update.items, sort, qual]
+  );
+  const searching = !!query.trim();
   const scanning = update.phase !== 'done';
   const isOn = (it: TelegramItem) => !it.checking && !off[it.id];
-  const vis = items.filter((x) => filter === 'all' || x.type === filter);
+  const vis = items.filter((x) => (filter === 'all' || x.type === filter) && matchesSearch(query, x.name));
   const sel = items.filter(isOn);
-  const hidden = sel.filter((x) => !vis.includes(x));
+  const shown = new Set(vis);
+  const hidden = sel.filter((x) => !shown.has(x));
   const visSel = vis.filter((x) => !x.checking);
   const allOn = visSel.length > 0 && visSel.every(isOn);
 
@@ -139,6 +161,7 @@ export function TelegramPopup({ update, groupName, settings, onClose, onAdded }:
       onClose={onClose}
       escapeBlocked={!!openQ}
       width={920}
+      narrowed={searching || filter !== 'all'}
       progress={
         scanning
           ? { text: update.phase === 'reading' ? `Reading messages… ${update.read} so far` : `Checking ${update.checking} link${update.checking === 1 ? '' : 's'}…` }
@@ -146,6 +169,23 @@ export function TelegramPopup({ update, groupName, settings, onClose, onAdded }:
       }
       head={
         <>
+          {items.length > 1 && (
+            <PickerBar
+              id="tgp-search"
+              placeholder="Search by name"
+              query={query}
+              setQuery={(q) => {
+                setQuery(q);
+                setOpenQ('');
+              }}
+              sort={sort}
+              setSort={setSort}
+              sorts={SORTS}
+              sortOpen={openQ === 'sort'}
+              setSortOpen={(o) => setOpenQ(o ? 'sort' : '')}
+              closeSort={closeQ}
+            />
+          )}
           {items.length > 0 && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
               <div role="group" aria-label="Show by type" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -170,10 +210,11 @@ export function TelegramPopup({ update, groupName, settings, onClose, onAdded }:
                 <input
                   type="checkbox"
                   checked={allOn}
+                  disabled={!visSel.length}
                   onChange={() => setOff((p) => ({ ...p, ...Object.fromEntries(visSel.map((x) => [x.id, allOn])) }))}
                   style={{ accentColor: 'var(--accent)', width: 15, height: 15, margin: 0 }}
                 />
-                {(allOn ? 'Deselect ' : 'Select ') + (filter === 'all' ? 'all' : `${visSel.length} shown`)}
+                {(allOn ? 'Deselect ' : 'Select ') + (filter === 'all' && !searching ? 'all' : `${visSel.length} shown`)}
               </label>
             </div>
           )}
@@ -182,11 +223,7 @@ export function TelegramPopup({ update, groupName, settings, onClose, onAdded }:
               Showing the newest 1,000 messages. Pick a shorter range to see the rest.
             </div>
           )}
-          {hidden.length > 0 && (
-            <div className="muted" style={{ fontSize: 12 }}>
-              {hidden.length} selected item{hidden.length === 1 ? ' is' : 's are'} hidden by this filter and will still be added.
-            </div>
-          )}
+          <HiddenNote count={hidden.length} noun="item" untick={() => setOff((p) => ({ ...p, ...Object.fromEntries(hidden.map((x) => [x.id, true])) }))} />
           {update.error && (
             <div role="alert" style={{ fontSize: 12, color: 'var(--err)' }}>
               {update.error}
@@ -223,6 +260,7 @@ export function TelegramPopup({ update, groupName, settings, onClose, onAdded }:
           </button>
         </div>
       )}
+      {searching && items.length > 0 && vis.length === 0 && <NoMatches query={query} clear={() => setQuery('')} />}
       {vis.map((it) => (
         <Row
           key={it.id}

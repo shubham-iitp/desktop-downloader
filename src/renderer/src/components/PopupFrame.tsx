@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { WinClose } from '../icons';
 
 interface Props {
@@ -16,6 +16,8 @@ interface Props {
   /** Footer: the folder and Add button. */
   footer: ReactNode;
   width?: number;
+  /** The list is narrowed by a search or filter: keep the popup's height, so it doesn't jump while typing. */
+  narrowed?: boolean;
   children: ReactNode;
 }
 
@@ -23,8 +25,14 @@ interface Props {
  * The "found" popup frame shared by Fetch videos ("Videos found") and Telegram ("Found in …"):
  * header with title and close, a progress bar while scanning, the scrolling list, and the footer.
  */
-export function PopupFrame({ titleId, title, sub, closeLabel, onClose, escapeBlocked, progress, head, footer, width = 880, children }: Props) {
+export function PopupFrame({ titleId, title, sub, closeLabel, onClose, escapeBlocked, progress, head, footer, width = 880, narrowed = false, children }: Props) {
   const dialog = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  const full = useRef(0);
+  useLayoutEffect(() => {
+    if (!narrowed) full.current = dialog.current?.offsetHeight ?? 0;
+    setHeight(narrowed ? full.current : 0);
+  });
   useEffect(() => {
     dialog.current?.focus();
   }, []);
@@ -45,7 +53,7 @@ export function PopupFrame({ titleId, title, sub, closeLabel, onClose, escapeBlo
         aria-modal="true"
         aria-labelledby={titleId}
         className="dialog"
-        style={{ width, maxWidth: '100%', maxHeight: '100%', padding: 0, gap: 0, overflow: 'hidden', outline: 'none' }}
+        style={{ width, maxWidth: '100%', maxHeight: '100%', minHeight: narrowed && height ? `min(100%, ${height}px)` : undefined, padding: 0, gap: 0, overflow: 'hidden', outline: 'none' }}
       >
         <div style={{ padding: '20px 22px 14px', display: 'flex', flexDirection: 'column', gap: 12, borderBottom: '1px solid var(--line)' }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>

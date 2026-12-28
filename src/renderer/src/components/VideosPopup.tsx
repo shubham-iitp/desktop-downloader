@@ -4,6 +4,8 @@ import { FolderFooter, PopupFrame, SkeletonRow } from './PopupFrame';
 import type { CaptureGroup, CaptureItem, CaptureUpdate, Settings } from '@shared/types';
 import { Check, Chevron, NoVideo, PlayFilled, WinClose } from '../icons';
 import { useDismiss } from '../hooks';
+import { matchesSearch, sizeFromLabel, sortItems, type SortKey } from '@shared/pickerList';
+import { HiddenNote, NoMatches, PickerBar } from './PickerBar';
 import { closestQuality, qualityUnion } from '@shared/directLinks';
 
 interface Props {
@@ -64,6 +66,8 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
   const [error, setError] = useState('');
   /** "Quality for all" (top of the list): '' until picked. */
   const [allQ, setAllQ] = useState('');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<SortKey>('');
   const closeQ = useCallback(() => setOpenQ(''), []);
 
   // New rows arrive while scanning; keep the user's choices for the ones already shown.
@@ -76,8 +80,24 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
   }, [capture.items, allQ]);
 
   const scanning = capture.phase === 'scanning';
-  const items = capture.items;
-  const st = (id: string) => rows[id] ?? initialRow(items.find((i) => i.id === id)!, allQ);
+  const st = (id: string) => rows[id] ?? initialRow(capture.items.find((i) => i.id === id)!, allQ);
+  // Sorted, then narrowed by the search. Rows are queued in the order shown.
+  const items = useMemo(
+    () =>
+      sortItems(capture.items, sort, (it) => {
+        const r = st(it.id);
+        return { name: r.name ?? it.title, length: it.duration, size: sizeFromLabel(it.qualities.find((q) => q.key === r.lines[0])?.size) };
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [capture.items, sort, rows]
+  );
+  const searching = !!query.trim();
+  const vis = items.filter((it) => matchesSearch(query, rows[it.id]?.name, it.title));
+  // Download clicked again on a video already listed: the search mustn't hide where it is.
+  const highlighted = capture.groups?.find((g) => g.highlight)?.key;
+  useEffect(() => {
+    if (highlighted) setQuery('');
+  }, [highlighted]);
   // "Quality for all": every row not queued yet switches to it (or the closest it offers).
   const pickAll = (k: string) => {
     setAllQ(k);
@@ -92,11 +112,12 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
       return next;
     });
   };
-  const open = items.filter((it) => !st(it.id).added.length);
+  // "Select all" acts on the rows shown.
+  const open = vis.filter((it) => !st(it.id).added.length);
   const allOn = open.length > 0 && open.every((it) => st(it.id).on);
-  const tickAll = (on: boolean) => setRows((prev) => {
+  const tick = (list: CaptureItem[], on: boolean) => setRows((prev) => {
     const next = { ...prev };
-    for (const it of open) next[it.id] = { ...(next[it.id] ?? initialRow(it, allQ)), on };
+    for (const it of list) next[it.id] = { ...(next[it.id] ?? initialRow(it, allQ)), on };
     return next;
   });
   const allOptions = useMemo(() => qualityUnion(items.map((it) => it.qualities)), [items]);
@@ -106,6 +127,9 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
     [items, rows]
   );
   const count = pending.length;
+  const shown = new Set(vis.map((it) => it.id));
+  const waiting = new Set(pending.map(([id]) => id));
+  const hidden = items.filter((it) => waiting.has(it.id) && !shown.has(it.id));
   const set = (id: string, fn: (r: RowState) => Partial<RowState>) => setRows((p) => ({ ...p, [id]: { ...st(id), ...fn(p[id] ?? st(id)) } }));
 
   const add = async () => {
@@ -147,16 +171,40 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
   const allLabel = allQ ? (allOptions.find((o) => o.key === allQ)?.label ?? allQ) : 'Each video’s own';
   const head =
     items.length > 1 ? (
-      <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginTop: 12 }}>
+      <>
+      <PickerBar
+        id="pop-search"
+        placeholder="Search videos"
+        query={query}
+        setQuery={(q) => {
+          setQuery(q);
+          setOpenQ('');
+        }}
+        sort={sort}
+        setSort={setSort}
+        sorts={[
+          ['', capture.fromLink && capture.fromLink.total > 1 ? 'Playlist order' : 'Order found'],
+          ['name', 'Name (A to Z)'],
+          ['name-desc', 'Name (Z to A)'],
+          ['length', 'Shortest first'],
+          ['length-desc', 'Longest first'],
+          ['size', 'Smallest first'],
+          ['size-desc', 'Largest first']
+        ]}
+        sortOpen={openQ === 'sort'}
+        setSortOpen={(o) => setOpenQ(o ? 'sort' : '')}
+        closeSort={closeQ}
+      />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
           <input
             type="checkbox"
             checked={allOn}
-            onChange={() => tickAll(!allOn)}
-            aria-label="Select all"
+            disabled={!open.length}
+            onChange={() => tick(open, !allOn)}
             style={{ accentColor: 'var(--accent)', width: 16, height: 16, margin: 0, cursor: 'pointer' }}
           />
-          Select all
+          {(allOn ? 'Deselect ' : 'Select ') + (searching ? `${open.length} shown` : 'all')}
         </label>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="muted" style={{ fontSize: 13 }}>
@@ -176,6 +224,8 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
           />
         </div>
       </div>
+      <HiddenNote count={hidden.length} noun="video" untick={() => tick(hidden, false)} />
+      </>
     ) : undefined;
   const row = (it: CaptureItem) => <Row key={it.id} it={it} st={st(it.id)} set={(fn) => set(it.id, fn)} openQ={openQ} setOpenQ={setOpenQ} closeQ={closeQ} />;
   return (
@@ -188,6 +238,7 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
       escapeBlocked={!!openQ}
       progress={progress}
       head={head}
+      narrowed={searching}
       footer={
         <FolderFooter
           id="pop-dir"
@@ -203,11 +254,16 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
       }
     >
       {groups &&
-        groups.map((g) => (
-          <Group key={g.key} g={g}>
-            {items.filter((it) => it.group === g.key).map(row)}
-          </Group>
-        ))}
+        groups.map((g) => {
+          const mine = vis.filter((it) => it.group === g.key);
+          if (searching && !mine.length) return null;
+          return (
+            <Group key={g.key} g={g}>
+              {mine.map(row)}
+            </Group>
+          );
+        })}
+      {searching && items.length > 0 && vis.length === 0 && <NoMatches query={query} clear={() => setQuery('')} />}
       {!groups && !scanning && items.length === 0 && (
         <div style={{ padding: '56px 16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, textAlign: 'center' }}>
           <span className="muted">
@@ -234,7 +290,7 @@ export function VideosPopup({ capture, settings, onClose, onFetchAgain, onAdded 
           videos below can be added. Fetch the playlist again in a few hours for the rest.
         </div>
       )}
-      {!groups && items.map(row)}
+      {!groups && vis.map(row)}
       {!groups && scanning && <SkeletonRow thumb={{ w: 128, h: 72, r: 8 }} />}
     </PopupFrame>
   );
@@ -458,7 +514,11 @@ function Row({
   );
 }
 
+/** A button and its menu, floating above the popup: a row's quality, and the popups' other menus. */
 export function QualityLine(p: {
+  /** What the menu picks, for screen readers. */
+  name?: string;
+  width?: number;
   open: boolean;
   toggle: () => void;
   close: () => void;
@@ -485,7 +545,7 @@ export function QualityLine(p: {
       setPos({
         position: 'fixed',
         left: r.left,
-        minWidth: Math.max(280, r.width),
+        minWidth: Math.max(p.width ?? 280, r.width),
         maxHeight: Math.max(120, down ? below : above),
         overflowY: 'auto',
         ...(down ? { top: r.bottom + 4, bottom: 'auto' } : { bottom: window.innerHeight - r.top + 4, top: 'auto' })
@@ -510,7 +570,7 @@ export function QualityLine(p: {
       <button
         aria-haspopup="listbox"
         aria-expanded={p.open}
-        aria-label="Quality"
+        aria-label={p.name ? `${p.name}: ${p.label}` : 'Quality'}
         ref={btn}
         onClick={toggle}
         disabled={p.disabled}
@@ -519,7 +579,7 @@ export function QualityLine(p: {
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 12,
-          minWidth: 260,
+          minWidth: p.width ?? 260,
           height: 36,
           padding: '0 12px',
           borderRadius: 8,
@@ -541,7 +601,7 @@ export function QualityLine(p: {
         </button>
       )}
       {p.open && (
-        <div role="listbox" aria-label="Quality" className="dd-list" style={{ right: 'auto', zIndex: 60, ...pos }}>
+        <div role="listbox" aria-label={p.name ?? 'Quality'} className="dd-list" style={{ right: 'auto', zIndex: 60, ...pos }}>
           {p.options.map((o) => (
             <button
               key={o.key}

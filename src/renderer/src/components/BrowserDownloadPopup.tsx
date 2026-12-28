@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { folderFor, type BrowserDownloadItem, type BrowserDownloadType, type Settings } from '@shared/types';
 import { formatBytes } from '@shared/limits';
+import { matchesSearch, sortItems, type SortKey } from '@shared/pickerList';
 import { useTick } from '../hooks';
+import { HiddenNote, NoMatches, PickerBar } from './PickerBar';
 import { FolderFooter, PopupFrame } from './PopupFrame';
 
 const ICON: Record<BrowserDownloadType, string> = {
@@ -19,6 +21,13 @@ const TYPES: ['all' | BrowserDownloadType, string][] = [
   ['archive', 'Archives'],
   ['installer', 'Installers'],
   ['other', 'Other']
+];
+const SORTS: [SortKey, string][] = [
+  ['', 'Order received'],
+  ['name', 'Name (A to Z)'],
+  ['name-desc', 'Name (Z to A)'],
+  ['size', 'Smallest first'],
+  ['size-desc', 'Largest first']
 ];
 
 const pill = (active: boolean, dim: boolean): CSSProperties => ({
@@ -48,9 +57,17 @@ function when(at: number, now: number): string {
  * file job on the Normal tab. The browser's own downloads were cancelled, so closing without
  * adding means those files aren't downloaded.
  */
-export function BrowserDownloadPopup({ items, settings, onClose, onAdded }: { items: BrowserDownloadItem[]; settings: Settings; onClose: () => void; onAdded: () => void }) {
+export function BrowserDownloadPopup({ items: received, settings, onClose, onAdded }: { items: BrowserDownloadItem[]; settings: Settings; onClose: () => void; onAdded: () => void }) {
   const [off, setOff] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState<'all' | BrowserDownloadType>('all');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<SortKey>('');
+  const [sortOpen, setSortOpen] = useState(false);
+  const closeSort = useCallback(() => setSortOpen(false), []);
+  // Rows are queued in the order shown.
+  const items = useMemo(() => sortItems(received, sort, (x) => x), [received, sort]);
+  // The search box goes when one file is left: its search goes with it.
+  const searching = items.length > 1 && !!query.trim();
   const [folder, setFolder] = useState(folderFor(settings, 'normal'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -62,7 +79,7 @@ export function BrowserDownloadPopup({ items, settings, onClose, onAdded }: { it
   }, [items, filter]);
 
   const on = (x: BrowserDownloadItem) => !off[x.id];
-  const vis = useMemo(() => items.filter((x) => filter === 'all' || x.type === filter), [items, filter]);
+  const vis = useMemo(() => items.filter((x) => (filter === 'all' || x.type === filter) && (!searching || matchesSearch(query, x.name))), [items, filter, searching, query]);
   const sel = items.filter((x) => on(x) && !x.checking);
   const hidden = sel.filter((x) => !vis.includes(x));
   const visSel = vis.filter((x) => !x.checking);
@@ -95,9 +112,25 @@ export function BrowserDownloadPopup({ items, settings, onClose, onAdded }: { it
       closeLabel="Close without adding"
       onClose={onClose}
       width={920}
+      escapeBlocked={sortOpen}
+      narrowed={searching || filter !== 'all'}
       progress={checking ? { text: `Checking ${checking} link${checking === 1 ? '' : 's'} with the browser’s cookies…` } : undefined}
       head={
         <>
+          {items.length > 1 && (
+            <PickerBar
+              id="bdp-search"
+              placeholder="Search by name"
+              query={query}
+              setQuery={setQuery}
+              sort={sort}
+              setSort={setSort}
+              sorts={SORTS}
+              sortOpen={sortOpen}
+              setSortOpen={setSortOpen}
+              closeSort={closeSort}
+            />
+          )}
           {items.length > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
               <div role="group" aria-label="Show by type" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -114,18 +147,15 @@ export function BrowserDownloadPopup({ items, settings, onClose, onAdded }: { it
                 <input
                   type="checkbox"
                   checked={allOn}
+                  disabled={!visSel.length}
                   onChange={() => setOff((p) => ({ ...p, ...Object.fromEntries(visSel.map((x) => [x.id, allOn])) }))}
                   style={{ accentColor: 'var(--accent)', width: 15, height: 15, margin: 0 }}
                 />
-                {(allOn ? 'Deselect ' : 'Select ') + (filter === 'all' ? 'all' : `${visSel.length} shown`)}
+                {(allOn ? 'Deselect ' : 'Select ') + (filter === 'all' && !searching ? 'all' : `${visSel.length} shown`)}
               </label>
             </div>
           )}
-          {hidden.length > 0 && (
-            <div className="muted" style={{ fontSize: 12 }}>
-              {hidden.length} selected file{hidden.length === 1 ? ' is' : 's are'} hidden by this filter and will still be added.
-            </div>
-          )}
+          <HiddenNote count={hidden.length} noun="file" untick={() => setOff((p) => ({ ...p, ...Object.fromEntries(hidden.map((x) => [x.id, true])) }))} />
         </>
       }
       footer={
@@ -143,6 +173,7 @@ export function BrowserDownloadPopup({ items, settings, onClose, onAdded }: { it
         />
       }
     >
+      {searching && vis.length === 0 && <NoMatches query={query} clear={() => setQuery('')} />}
       {vis.map((x) => {
         const meta = [
           x.checking || x.size == null ? '' : formatBytes(x.size),
