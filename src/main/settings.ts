@@ -2,7 +2,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import { z } from 'zod';
 import { FONTS, type Settings } from '@shared/types';
-import { toAria2Limit } from '@shared/limits';
+import { TELEGRAM_SLOTS, toAria2Limit } from '@shared/limits';
 import type { Db } from './db';
 
 const speedLimit = z.number().int().min(-1).max(100_000);
@@ -43,6 +43,7 @@ export const settingsSchema = z.object({
     .strict()
     .nullable(),
   telegramDefaultRange: z.union([z.literal(6), z.literal(24), z.literal(168)]),
+  telegramParallel: z.number().int().min(1).max(TELEGRAM_SLOTS),
   autoDownloadUpdates: z.boolean(),
   checkUpdatesOnLaunch: z.boolean()
 });
@@ -82,6 +83,7 @@ export function defaultSettings(): Settings {
     customBrowsers: [],
     telegramDropGroup: null,
     telegramDefaultRange: 24,
+    telegramParallel: TELEGRAM_SLOTS,
     autoDownloadUpdates: true,
     checkUpdatesOnLaunch: true
   };

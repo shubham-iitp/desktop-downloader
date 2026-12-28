@@ -48,6 +48,16 @@ describe('sortItems', () => {
     expect(names('length')).toEqual(['Lecture 10', 'lecture 2', 'Intro']);
     expect(names('length-desc')).toEqual(['lecture 2', 'Lecture 10', 'Intro']);
   });
+  it('orders files sent in the same second by message, in both directions', () => {
+    const batch = [3, 2, 1].map((seq) => ({ name: `f${seq}`, date: 1000, seq }));
+    const seqs = (k: SortKey) => sortItems(batch, k, (r) => r).map((r) => r.seq);
+    expect(seqs('date-desc')).toEqual([3, 2, 1]);
+    expect(seqs('date')).toEqual([1, 2, 3]);
+  });
+  it('treats dots and underscores in names as spaces', () => {
+    const files = ['Show.S01E07.mkv', 'Show_S01E06_x.mkv', 'Show.S01E01E02.mkv', 'Show S01E05.mkv'].map((name) => ({ name }));
+    expect(sortItems(files, 'name', (r) => r).map((r) => r.name)).toEqual(['Show.S01E01E02.mkv', 'Show S01E05.mkv', 'Show_S01E06_x.mkv', 'Show.S01E07.mkv']);
+  });
   it('sorts by date and leaves the input alone', () => {
     expect(names('date-desc')).toEqual(['Lecture 10', 'Intro', 'lecture 2']);
     expect(rows[0].name).toBe('Lecture 10');

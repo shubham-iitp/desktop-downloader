@@ -16,6 +16,9 @@ export function formatLimit(limit: SpeedLimit): string {
   return `${Math.round(limit / 1000)} MB/s`;
 }
 
+/** The most Telegram downloads that run at once (tech doc: at most 2, to stay within Telegram's limits). */
+export const TELEGRAM_SLOTS = 2;
+
 export function formatBytes(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '—';
   if (n < 1024) return `${n} B`;

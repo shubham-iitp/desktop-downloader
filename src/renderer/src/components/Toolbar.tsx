@@ -18,12 +18,11 @@ interface Props {
     tgQueued: number;
   };
   parallel: number;
+  tgParallel: number;
 }
 
 /** yt-dlp video jobs that run at once (main/ytdlp/runner.ts). */
 const VIDEO_SLOTS = 3;
-/** Telegram downloads that run at once (main/telegram/engine.ts). */
-const TELEGRAM_SLOTS = 2;
 
 const tabStyle = (on: boolean): CSSProperties => ({
   display: 'inline-flex',
@@ -40,7 +39,7 @@ const tabStyle = (on: boolean): CSSProperties => ({
 });
 
 /** Torrent / Normal / Videos / Telegram tabs and the slot summary. */
-export function Toolbar({ tab, setTab, counts, parallel }: Props) {
+export function Toolbar({ tab, setTab, counts, parallel, tgParallel }: Props) {
   return (
     <div
       style={{
@@ -75,7 +74,7 @@ export function Toolbar({ tab, setTab, counts, parallel }: Props) {
       {/* Parallel downloads is set in Settings › Downloads & folders (Final Version design). */}
       <span className="muted" style={{ fontSize: 13 }}>
         {tab === 'telegram'
-          ? `${Math.min(counts.tgActive, TELEGRAM_SLOTS)} of ${TELEGRAM_SLOTS} Telegram slots busy · ${counts.tgQueued} waiting`
+          ? `${Math.min(counts.tgActive, tgParallel)} of ${tgParallel} Telegram slot${tgParallel === 1 ? '' : 's'} busy · ${counts.tgQueued} waiting`
           : tab === 'videos'
           ? `${Math.min(counts.videoActive, VIDEO_SLOTS)} of ${VIDEO_SLOTS} video slots busy · ${counts.videoQueued} waiting`
           : `${Math.min(counts.active, parallel)} of ${parallel} slots busy · ${counts.queued} waiting`}

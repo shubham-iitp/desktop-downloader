@@ -14,6 +14,8 @@ interface Props {
   collapsed: boolean;
   /** Settings › Max parallel downloads (aria2's slots, shared by the Normal and Torrent tabs). */
   parallel: number;
+  /** Settings › Telegram downloads at a time. */
+  tgParallel: number;
   onRemove: (job: Job) => void;
   /** A captured link expired: open the Videos panel on the page it came from. */
   onFetchAgain: (url: string) => void;
@@ -43,11 +45,11 @@ const short = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : 
  * The queue for one tab: Downloading now, then Up next (numbered in the order it will start), then
  * finished and failed tiles. Any unfinished tile can be dragged to change its place (V4.1).
  */
-export function Queue({ tab, jobs, density, collapsed, parallel, onRemove, onFetchAgain }: Props) {
+export function Queue({ tab, jobs, density, collapsed, parallel, tgParallel, onRemove, onFetchAgain }: Props) {
   const videos = tab === 'videos';
   const tgTab = tab === 'telegram';
   const { running, upNext, rest } = tabSections(jobs, tab);
-  const slots = videos ? 3 : tgTab ? 2 : parallel;
+  const slots = videos ? 3 : tgTab ? tgParallel : parallel;
   const done = rest.filter((j) => j.status === 'completed').length;
   const queued = upNext.filter((j) => j.status === 'queued').length;
   /** Paused tiles Start all would start. */

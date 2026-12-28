@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ErrorCode, ExistsPolicy, Job, TelegramRef } from '../src/shared/types';
 import { folderFor, tabOf } from '../src/shared/types';
 import {
@@ -199,6 +199,7 @@ function harness(src: FakeSource, job: Job, policy: ExistsPolicy = 'rename') {
   let resolveDone!: () => void;
   const done = new Promise<void>((r) => (resolveDone = r));
   const runner = new TelegramRunner(src, {
+    slots: () => 2,
     list: () => [job],
     existsPolicy: () => policy,
     progress: () => {},
@@ -312,6 +313,37 @@ describe('TelegramRunner', () => {
     expect(h.out.finished).toEqual([{ file, skipped: false }]);
     expect(fs.readFileSync(file).equals(src.data)).toBe(true);
     expect(fs.existsSync(`${file}.part`)).toBe(false);
+  });
+
+  it('runs no more downloads at once than the setting allows, and starts more when it goes up', async () => {
+    let slots = 1;
+    const jobs = [1, 2, 3].map((n) => ({ ...makeJob(dir, 10, `f${n}.bin`), id: `j${n}`, createdAt: n }));
+    const src = new FakeSource(10);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    src.chunks = async function* () {
+      await gate;
+      yield this.data;
+    };
+    const runner = new TelegramRunner(src, {
+      slots: () => slots,
+      list: () => jobs,
+      existsPolicy: () => 'rename',
+      progress: () => {},
+      started: (j) => (j.status = 'active'),
+      renamed: () => {},
+      waiting: () => {},
+      finished: (j) => (j.status = 'completed'),
+      failed: (j) => (j.status = 'error'),
+      signedOut: () => {}
+    });
+    runner.schedule();
+    expect(jobs.map((j) => runner.isRunning(j.id))).toEqual([true, false, false]);
+    slots = 2;
+    runner.schedule();
+    expect(jobs.map((j) => runner.isRunning(j.id))).toEqual([true, true, false]);
+    open();
+    await vi.waitFor(() => expect(jobs.every((j) => j.status === 'completed')).toBe(true));
   });
 
   it('resumes from the whole chunks in an existing .part', async () => {

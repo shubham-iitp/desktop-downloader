@@ -32,10 +32,14 @@ export interface SortFields {
   length?: number;
   /** Ms. */
   date?: number;
+  /** Orders rows with the same date: files forwarded together share one second. */
+  seq?: number;
 }
 
 // Numbers in names count as numbers: "Lecture 2" comes before "Lecture 10".
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+// Dots and underscores in file names stand for spaces: "Show_S01E06" goes between "Show.S01E05" and "Show.S01E07".
+const spaced = (s: string) => s.replace(/[._\s]+/g, ' ').trim();
 
 /** A sorted copy. Rows without the value (size or length unknown) go last either way; ties keep the list's order. */
 export function sortItems<T>(items: T[], key: SortKey, fields: (it: T) => SortFields): T[] {
@@ -43,13 +47,16 @@ export function sortItems<T>(items: T[], key: SortKey, fields: (it: T) => SortFi
   const [field, desc] = key.split('-') as ['name' | 'size' | 'length' | 'date', string | undefined];
   const dir = desc ? -1 : 1;
   return items
-    .map((it) => ({ it, v: fields(it)[field] }))
+    .map((it) => {
+      const f = fields(it);
+      return { it, v: field === 'name' ? spaced(f.name) : f[field], seq: field === 'date' ? (f.seq ?? 0) : 0 };
+    })
     .sort((a, b) => {
       if (typeof a.v === 'string' && typeof b.v === 'string') return dir * byName.compare(a.v, b.v);
       const x = (a.v || undefined) as number | undefined;
       const y = (b.v || undefined) as number | undefined;
       if (x === undefined || y === undefined) return Number(x === undefined) - Number(y === undefined);
-      return dir * (x - y);
+      return dir * (x - y || a.seq - b.seq);
     })
     .map((r) => r.it);
 }

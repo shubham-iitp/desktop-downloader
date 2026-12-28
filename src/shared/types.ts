@@ -460,6 +460,8 @@ export interface Settings {
   telegramDropGroup: TelegramDropGroup | null;
   /** Hours the Telegram tab's range starts at: 6, 24 or 168. */
   telegramDefaultRange: number;
+  /** Telegram downloads that run at once: 1 or 2 (more risks Telegram's limits). */
+  telegramParallel: number;
   // Updates
   /** A new version downloads in the background once found (it installs only on restart or quit). */
   autoDownloadUpdates: boolean;

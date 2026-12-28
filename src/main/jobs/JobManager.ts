@@ -31,7 +31,7 @@ import { infoHashFromMagnet, infoHashFromTorrent } from '../torrentHash';
 import { MediaRunner, VIDEO_SLOTS, videoBase, YTDLP_RESERVE } from '../ytdlp/runner';
 import { qualityExt, qualityTag, ytdlpQualities, type YtInfo } from '../capture/classify';
 import type { ResolvedItem } from '../capture/session';
-import { partPath, TELEGRAM_SLOTS, TelegramRunner, type TelegramSource } from '../telegram/engine';
+import { partPath, TelegramRunner, type TelegramSource } from '../telegram/engine';
 
 interface A2File {
   index: string;
@@ -209,6 +209,7 @@ export class JobManager extends EventEmitter {
   setTelegram(source: TelegramSource, onSignedOut: () => void): void {
     this.onTgSignedOut = onSignedOut;
     this.tg = new TelegramRunner(source, {
+      slots: () => this.settings.get().telegramParallel,
       list: () => this.list(),
       existsPolicy: () => this.settings.get().ifExists,
       progress: (job) => {
@@ -803,6 +804,21 @@ export class JobManager extends EventEmitter {
       await this.client.call('aria2.changeGlobalOption', changed).catch((e) => log.warn('changeGlobalOption', e));
     }
     if (prev.historyKeep !== next.historyKeep) this.pruneHistory();
+    if (prev.telegramParallel !== next.telegramParallel) await this.fitTelegram();
+  }
+
+  /** The Telegram limit changed: the last downloads over it go back to Up next (progress kept), or waiting ones start. */
+  private async fitTelegram(): Promise<void> {
+    const over = this.ranked()
+      .filter((j) => this.tg?.isRunning(j.id))
+      .slice(this.settings.get().telegramParallel);
+    for (const j of over) {
+      await this.tg?.stop(j.id);
+      if (j.status !== 'active') continue; // it finished or failed meanwhile
+      j.waitUntil = undefined;
+      this.setStatus(j, 'queued');
+    }
+    this.tg?.schedule();
   }
 
   // ---------------------------------------------------------------- queue order (V4.1)
@@ -946,7 +962,7 @@ export class JobManager extends EventEmitter {
   /** Whether a job of this group would start right away. */
   private async hasFreeSlot(group: SlotGroup): Promise<boolean> {
     if (group === 'ytdlp') return this.media.busy < VIDEO_SLOTS;
-    if (group === 'telegram') return !this.tg || this.tg.busy < TELEGRAM_SLOTS;
+    if (group === 'telegram') return !this.tg || this.tg.busy < this.settings.get().telegramParallel;
     const client = this.client;
     if (!client?.connected) return true;
     // aria2 counts seeding torrents against max-concurrent-downloads too, so ask it.

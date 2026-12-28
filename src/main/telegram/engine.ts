@@ -5,8 +5,6 @@ import { CHUNK, numberedName, resumeOffset } from './extract';
 import { byRank } from '@shared/queueOrder';
 import { log } from '../log';
 
-/** Telegram downloads that run at once (tech doc: at most 2, to stay within Telegram's limits). */
-export const TELEGRAM_SLOTS = 2;
 
 /** Where the engine reads files from (the signed-in GramJS client, or a fake in tests). */
 export interface TelegramSource {
@@ -18,6 +16,8 @@ export interface TelegramSource {
 }
 
 export interface TelegramHooks {
+  /** Settings › Telegram › Telegram downloads at a time. */
+  slots(): number;
   list(): Job[];
   existsPolicy(): ExistsPolicy;
   progress(job: Job): void;
@@ -134,7 +134,7 @@ async function readInParts(read: ReadParts, other: ReadParts, offset: number, le
 }
 
 /**
- * Runs Telegram file jobs, at most TELEGRAM_SLOTS at a time. Each writes `<name>.part` in 512 KB
+ * Runs Telegram file jobs, at most `hooks.slots()` at a time. Each writes `<name>.part` in 512 KB
  * chunks; pause, quit or a crash keeps the .part, and the next run continues from it.
  */
 export class TelegramRunner {
@@ -160,7 +160,7 @@ export class TelegramRunner {
       .filter((j) => j.engine === 'telegram' && j.status === 'queued' && !this.runs.has(j.id))
       .sort(byRank);
     for (const job of waiting) {
-      if (this.runs.size >= TELEGRAM_SLOTS) break;
+      if (this.runs.size >= this.hooks.slots()) break;
       const run: Run = { stopped: false, done: Promise.resolve() };
       this.runs.set(job.id, run);
       run.done = this.run(job, run)

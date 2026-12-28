@@ -220,7 +220,7 @@ export function App() {
       else if (t === 'videos') videos++;
       else if (t === 'telegram') telegram++;
       else normal++;
-      // yt-dlp has its own 3 slots and Telegram its own 2; everything else shares aria2's.
+      // yt-dlp has its own 3 slots and Telegram its own 1 or 2; everything else shares aria2's.
       const busy = j.status === 'active' || j.status === 'postprocessing';
       if (j.engine === 'ytdlp') {
         if (busy) videoActive++;
@@ -290,12 +290,13 @@ export function App() {
             setTab={setTab}
             counts={counts}
             parallel={settings.maxConcurrent}
+            tgParallel={settings.telegramParallel}
           />
           <div className="scroll" style={{ flex: 1, minHeight: 0 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'flex-start', padding: '20px 24px 24px' }}>
               <div style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <LegalNotice />
-                <Queue tab={tab} jobs={list} density={settings.density} collapsed={settings.collapsedQueue} parallel={settings.maxConcurrent} onRemove={(j) => setRemoveId(j.id)} onFetchAgain={fetchAgain} />
+                <Queue tab={tab} jobs={list} density={settings.density} collapsed={settings.collapsedQueue} parallel={settings.maxConcurrent} tgParallel={settings.telegramParallel} onRemove={(j) => setRemoveId(j.id)} onFetchAgain={fetchAgain} />
               </div>
               {tab === 'telegram' ? (
                 <TelegramPanel

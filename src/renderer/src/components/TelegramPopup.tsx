@@ -44,6 +44,9 @@ const DEST: Record<TelegramItemSrc, [string, Tab]> = {
 const TAB_NAME: Record<Tab, string> = { telegram: 'Telegram', torrent: 'Torrent', normal: 'Normal', videos: 'Videos' };
 const ORDER: Tab[] = ['telegram', 'torrent', 'normal', 'videos'];
 
+/** The message number in a row's id ("f27119", "l27119:…"): later messages have higher ones. */
+const messageNo = (id: string) => Number(/^[a-z](\d+)/.exec(id)?.[1] ?? 0);
+
 function when(ms: number): string {
   const d = new Date(ms);
   const today = new Date();
@@ -82,7 +85,7 @@ export function TelegramPopup({ update, groupName, settings, onClose, onAdded }:
     () =>
       sortItems(update.items, sort, (x) => {
         const q = qual[x.id] ?? x.defaultQuality;
-        return { name: x.name, date: x.when, size: x.size ?? sizeFromLabel(x.qualities?.find((o) => o.key === q)?.size) };
+        return { name: x.name, date: x.when, seq: messageNo(x.id), size: x.size ?? sizeFromLabel(x.qualities?.find((o) => o.key === q)?.size) };
       }),
     [update.items, sort, qual]
   );

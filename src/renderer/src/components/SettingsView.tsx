@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { FONTS, type Browser, type DefaultsState, type EngineInfo, type EngineStatus, type EnginesStatus, type FontName, type Settings, type TelegramStatus, type UpdateStatus } from '@shared/types';
+import { TELEGRAM_SLOTS } from '@shared/limits';
 import { ChevronLeft } from '../icons';
 import { useTick } from '../hooks';
 import { TitleBar } from './TitleBar';
@@ -623,8 +624,8 @@ function TelegramSettings({ s, update, tg, onOpenTelegram }: SectionProps & { tg
             ]}
           />
         </Row>
-        <Row title="Telegram downloads at a time" hint="Fixed at 2 to stay within Telegram's limits. Premium accounts download faster.">
-          <span style={{ fontWeight: 700, fontSize: 15, minWidth: 24, textAlign: 'center' }}>2</span>
+        <Row title="Telegram downloads at a time" hint="At most 2, to stay within Telegram's limits. The rest wait in the queue. Premium accounts download faster.">
+          <Stepper value={s.telegramParallel} min={1} max={TELEGRAM_SLOTS} onChange={(n) => update({ telegramParallel: n })} decLabel="Fewer Telegram downloads at a time" incLabel="More Telegram downloads at a time" />
         </Row>
       </div>
       <div className="st-card" style={{ padding: 16 }}>
