@@ -17,6 +17,7 @@ const api: DownloaderApi = {
   pause: (id) => ipcRenderer.invoke('job:pause', id),
   resume: (id) => ipcRenderer.invoke('job:resume', id),
   cancel: (id, deleteFiles) => ipcRenderer.invoke('job:cancel', id, deleteFiles),
+  cancelMany: (ids, deleteFiles) => ipcRenderer.invoke('job:cancelMany', ids, deleteFiles),
   retry: (id) => ipcRenderer.invoke('job:retry', id),
   setConnections: (id, n) => ipcRenderer.invoke('job:setConnections', id, n),
   move: (id, target) => ipcRenderer.invoke('job:move', id, target),

@@ -10,7 +10,7 @@ import { CloseDialog } from './components/CloseDialog';
 import { SettingsView, type SettingsSection } from './components/SettingsView';
 import { RepairView } from './components/RepairView';
 import { LegalNotice } from './components/LegalNotice';
-import { RemoveDialog } from './components/RemoveDialog';
+import { BulkRemoveDialog, RemoveDialog, type BulkKind } from './components/RemoveDialog';
 import { VideosPanel } from './components/VideosPanel';
 import { VideosPopup } from './components/VideosPopup';
 import { BrowserDownloadPopup } from './components/BrowserDownloadPopup';
@@ -34,6 +34,8 @@ export function App() {
   const [repair, setRepair] = useState<'none' | 'broken' | 'fixed'>('none');
   const [removeId, setRemoveId] = useState<string | null>(null);
   const closeRemove = useCallback(() => setRemoveId(null), []);
+  const [bulkRemove, setBulkRemove] = useState<BulkKind | null>(null);
+  const closeBulk = useCallback(() => setBulkRemove(null), []);
   // A magnet link opened from outside the app (browser click), waiting for the add panel.
   const [incoming, setIncoming] = useState<{ url: string; id: number } | null>(null);
   const takeIncoming = useCallback(() => setIncoming(null), []);
@@ -296,7 +298,7 @@ export function App() {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'flex-start', padding: '20px 24px 24px' }}>
               <div style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <LegalNotice />
-                <Queue tab={tab} jobs={list} density={settings.density} collapsed={settings.collapsedQueue} parallel={settings.maxConcurrent} tgParallel={settings.telegramParallel} onRemove={(j) => setRemoveId(j.id)} onFetchAgain={fetchAgain} />
+                <Queue tab={tab} jobs={list} density={settings.density} collapsed={settings.collapsedQueue} parallel={settings.maxConcurrent} tgParallel={settings.telegramParallel} onRemove={(j) => setRemoveId(j.id)} onBulkRemove={setBulkRemove} onFetchAgain={fetchAgain} />
               </div>
               {tab === 'telegram' ? (
                 <TelegramPanel
@@ -373,6 +375,7 @@ export function App() {
         />
       )}
       {removeId && jobs.get(removeId) && <RemoveDialog job={jobs.get(removeId)!} onClose={closeRemove} />}
+      {bulkRemove && <BulkRemoveDialog tab={tab} which={bulkRemove} jobs={list} onClose={closeBulk} />}
       {closeOpen && (
         <CloseDialog
           active={counts.active + counts.videoActive + counts.tgActive}

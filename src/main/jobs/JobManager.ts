@@ -19,7 +19,7 @@ import {
   type TelegramRef
 } from '@shared/types';
 import { canTransition } from '@shared/jobState';
-import { byRank, groupOf, isRanked, planMove, queueNumber, rankOf, tabSections, type SlotGroup } from '@shared/queueOrder';
+import { byRank, groupOf, isRanked, isRunning, planMove, queueNumber, rankOf, tabSections, type SlotGroup } from '@shared/queueOrder';
 import { AUTO_RETRY_CODES, RETRY_BACKOFF_MS, TELEGRAM_BUSY_BACKOFF_MS, friendlyError, mapAria2Error } from '@shared/errors';
 import { toAria2Limit } from '@shared/limits';
 import type { Aria2Client, Aria2Event } from '../aria2/client';
@@ -772,6 +772,19 @@ export class JobManager extends EventEmitter {
     this.scheduleFlush();
     if (isVideo(job)) this.media.schedule();
     if (isTg(job)) this.tg?.schedule();
+  }
+
+  /**
+   * Removes several jobs. Waiting ones go first, so a slot freed by a running one isn't handed to
+   * a job that is about to go too. One that fails doesn't stop the rest.
+   */
+  async cancelMany(ids: string[], deleteFiles: boolean): Promise<void> {
+    const jobs = ids.map((id) => this.jobs.get(id)).filter((j): j is Job => !!j);
+    const running = jobs.filter((j) => isRunning(j.status));
+    for (const j of [...jobs.filter((x) => !running.includes(x)), ...running]) {
+      if (!this.jobs.has(j.id)) continue;
+      await this.cancel(j.id, deleteFiles).catch((e) => log.warn('could not remove', j.id, e));
+    }
   }
 
   async clearCompleted(tab: Tab): Promise<void> {

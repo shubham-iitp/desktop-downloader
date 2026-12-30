@@ -161,6 +161,7 @@ export function registerIpc(d: IpcDeps): void {
   handle('job:resume', z.tuple([id]), (i) => wrap(() => d.jobs.resume(i)));
   handle('job:retry', z.tuple([id]), (i) => wrap(() => d.jobs.retry(i)));
   handle('job:cancel', z.tuple([id, z.boolean()]), (i, del) => wrap(() => d.jobs.cancel(i, del)));
+  handle('job:cancelMany', z.tuple([z.array(id).max(100_000), z.boolean()]), (ids, del) => wrap(() => d.jobs.cancelMany(ids, del)));
   // V4.1: drag-to-reorder. The target is a job id, not an index, so a list that changed meanwhile can't misplace it.
   const moveTarget = z.union([z.object({ start: z.literal(true) }).strict(), z.object({ before: id.nullable() }).strict()]);
   handle('job:move', z.tuple([id, moveTarget]), (i, target) => wrap(() => d.jobs.move(i, target)));

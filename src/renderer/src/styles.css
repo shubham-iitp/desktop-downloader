@@ -276,6 +276,14 @@ a:hover {
 .menu-item:hover {
   background: var(--panel2);
 }
+.menu-item.danger {
+  color: var(--err);
+}
+.menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+  background: transparent;
+}
 .menu-sep {
   height: 1px;
   background: var(--line);

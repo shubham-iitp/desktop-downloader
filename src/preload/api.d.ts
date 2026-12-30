@@ -33,6 +33,8 @@ export interface DownloaderApi {
   pause(id: string): Promise<Result<Job>>;
   resume(id: string): Promise<Result<Job>>;
   cancel(id: string, deleteFiles: boolean): Promise<Result<void>>;
+  /** Delete completed / paused / all: `cancel` for each job. */
+  cancelMany(ids: string[], deleteFiles: boolean): Promise<Result<void>>;
   retry(id: string): Promise<Result<Job>>;
   setConnections(id: string, n: number): Promise<Result<Job>>;
   /** V4.1: drop a tile at the top (Starts now) or before another tile in Up next. */

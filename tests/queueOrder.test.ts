@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planMove, queueNumber, tabSections, type QItem } from '../src/shared/queueOrder';
+import { clampTarget, planMove, queueNumber, tabSections, type QItem } from '../src/shared/queueOrder';
 import type { Job, JobStatus } from '../src/shared/types';
 
 const q = (id: string, status: JobStatus, extra: Partial<QItem> = {}): QItem => ({ id, tab: 'normal', group: 'aria2', status, ...extra });
@@ -81,15 +81,52 @@ describe('planMove', () => {
 const job = (id: string, status: JobStatus, order: number, kind: Job['kind'] = 'file'): Job =>
   ({ id, kind, status, order, createdAt: order, title: id, url: '', dir: '', files: [], totalBytes: null, doneBytes: 0, speed: 0, uploadSpeed: 0, eta: null, connections: 1, resumable: true, options: {}, updatedAt: 0 }) as Job;
 
+describe('queued above paused', () => {
+  // p1 and p2 were paused in an earlier session, so they rank above the queue.
+  const items = () => [q('p1', 'paused'), q('p2', 'paused'), q('w1', 'queued'), q('w2', 'queued'), q('w3', 'queued')];
+  const up = [q('w1', 'queued'), q('w2', 'queued'), q('w3', 'queued'), q('p1', 'paused'), q('p2', 'paused')];
+
+  it('a queued tile dropped at the first paused one goes to the end of the queue, not the front', () => {
+    expect(planMove(items(), 'w1', { before: 'p1' }, false)!.order).toEqual(['p1', 'p2', 'w2', 'w3', 'w1']);
+    expect(planMove(items(), 'w3', { before: 'p1' }, false)).toBeNull();
+    expect(planMove([q('p1', 'paused'), q('w1', 'queued')], 'w1', { before: 'p1' }, false)).toBeNull();
+  });
+
+  it('a running tile dropped at the paused ones waits at the end of the queue', () => {
+    const p = planMove([q('a1', 'active'), ...items()], 'a1', { before: 'p1' }, false)!;
+    expect(p.order).toEqual(['p1', 'p2', 'w1', 'w2', 'w3', 'a1']);
+    expect(p.start).toEqual(['w1']);
+  });
+
+  it('paused tiles can be reordered among themselves', () => {
+    expect(planMove(items(), 'p2', { before: 'p1' }, false)!.order.slice(0, 2)).toEqual(['p2', 'p1']);
+  });
+
+  it('clamps a drop to the tile’s own side', () => {
+    expect(clampTarget(up, up[0], { before: 'p2' })).toEqual({ before: 'p1' });
+    expect(clampTarget(up, up[0], { before: null })).toEqual({ before: 'p1' });
+    expect(clampTarget(up, up[0], { before: 'w3' })).toEqual({ before: 'w3' });
+    expect(clampTarget(up, up[4], { before: 'w2' })).toEqual({ before: 'p1' });
+    expect(clampTarget(up, up[3], { before: null })).toEqual({ before: null });
+    expect(clampTarget(up, up[4], { start: true })).toEqual({ start: true });
+    expect(clampTarget(up.slice(0, 3), up[0], { before: null })).toEqual({ before: null });
+  });
+});
+
 describe('tabSections and queueNumber', () => {
   it('sorts each section by rank and numbers only queued tiles', () => {
     const jobs = [job('c', 'queued', 3), job('d', 'completed', 0), job('p', 'paused', 2), job('b', 'queued', 1), job('a', 'active', 9), job('t', 'queued', 0, 'torrent')];
     const s = tabSections(jobs, 'normal');
     expect(s.running.map((j) => j.id)).toEqual(['a']);
-    expect(s.upNext.map((j) => j.id)).toEqual(['b', 'p', 'c']);
+    expect(s.upNext.map((j) => j.id)).toEqual(['b', 'c', 'p']);
     expect(s.rest.map((j) => j.id)).toEqual(['d']);
     expect(queueNumber(s.upNext, 'b')).toBe(1);
     expect(queueNumber(s.upNext, 'c')).toBe(2);
+  });
+
+  it('new downloads go above ones paused in an earlier session', () => {
+    const jobs = [job('old1', 'paused', 1), job('old2', 'paused', 2), job('new1', 'queued', 100), job('new2', 'queued', 101)];
+    expect(tabSections(jobs, 'normal').upNext.map((j) => j.id)).toEqual(['new1', 'new2', 'old1', 'old2']);
   });
 
   it('falls back to createdAt for jobs from older versions', () => {

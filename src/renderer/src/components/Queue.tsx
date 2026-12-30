@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent } from 'react';
 import type { Density, Job, MoveTarget, Result, Tab } from '@shared/types';
 import { tabOf } from '@shared/types';
-import { isMovable, isRunning, queueNumber, tabSections } from '@shared/queueOrder';
+import { clampTarget, isMovable, isRunning, queueNumber, tabSections } from '@shared/queueOrder';
 import { formatBytes, formatEta, formatSpeed } from '@shared/limits';
-import { Check, Folder, PauseIcon, Play, Close, Retry, Trash } from '../icons';
-import { useTick } from '../hooks';
+import { Check, Dots, Folder, PauseIcon, Play, Close, Retry, Trash } from '../icons';
+import { useDismiss, useTick } from '../hooks';
+import type { BulkKind } from './RemoveDialog';
 
 interface Props {
   tab: Tab;
@@ -17,6 +18,8 @@ interface Props {
   /** Settings › Telegram downloads at a time. */
   tgParallel: number;
   onRemove: (job: Job) => void;
+  /** ⋮ › Delete completed / paused / all: asks first. */
+  onBulkRemove: (which: BulkKind) => void;
   /** A captured link expired: open the Videos panel on the page it came from. */
   onFetchAgain: (url: string) => void;
 }
@@ -45,7 +48,7 @@ const short = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : 
  * The queue for one tab: Downloading now, then Up next (numbered in the order it will start), then
  * finished and failed tiles. Any unfinished tile can be dragged to change its place (V4.1).
  */
-export function Queue({ tab, jobs, density, collapsed, parallel, tgParallel, onRemove, onFetchAgain }: Props) {
+export function Queue({ tab, jobs, density, collapsed, parallel, tgParallel, onRemove, onBulkRemove, onFetchAgain }: Props) {
   const videos = tab === 'videos';
   const tgTab = tab === 'telegram';
   const { running, upNext, rest } = tabSections(jobs, tab);
@@ -57,6 +60,11 @@ export function Queue({ tab, jobs, density, collapsed, parallel, tgParallel, onR
   /** Waiting and downloading tiles Stop all would stop (not one ffmpeg is finishing). */
   const going = queued + running.filter((j) => j.status === 'active').length;
 
+  const total = running.length + upNext.length + rest.length;
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const menuRef = useDismiss<HTMLDivElement>(menuOpen, closeMenu);
   const [drag, setDrag] = useState<{ id: string; target: MoveTarget | null } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -70,6 +78,7 @@ export function Queue({ tab, jobs, density, collapsed, parallel, tgParallel, onR
   useEffect(() => {
     setToast(null);
     setDrag(null);
+    setMenuOpen(false);
   }, [tab]);
   useEffect(() => {
     if (!toast) return;
@@ -90,7 +99,8 @@ export function Queue({ tab, jobs, density, collapsed, parallel, tgParallel, onR
     return k >= 0 && (upNext[k + 1]?.id ?? null) === t.before;
   };
 
-  const move = async (j: Job, target: MoveTarget, viaKeys = false) => {
+  const move = async (j: Job, to: MoveTarget, viaKeys = false) => {
+    const target = clampTarget(upNext, j, to);
     if (isNoop(j, target)) return;
     const r = await window.dl.move(j.id, target);
     if (!r.ok) return setToast({ moveId: null, message: r.error.message, error: true });
@@ -122,10 +132,11 @@ export function Queue({ tab, jobs, density, collapsed, parallel, tgParallel, onR
     return { before: next?.id ?? null };
   };
 
-  const over = (target: MoveTarget) => (e: DragEvent<HTMLElement>) => {
-    if (!drag || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+  const over = (to: MoveTarget) => (e: DragEvent<HTMLElement>) => {
+    if (!drag || !dragged || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
+    const target = clampTarget(upNext, dragged, to);
     if (!sameTarget(drag.target, target)) setDrag({ ...drag, target });
   };
 
@@ -244,7 +255,7 @@ export function Queue({ tab, jobs, density, collapsed, parallel, tgParallel, onR
     );
   };
 
-  const empty = running.length + upNext.length + rest.length === 0;
+  const empty = total === 0;
   const showRunning = running.length > 0 || (!!drag && !!dragged && !isRunning(dragged.status));
 
   return (
@@ -277,15 +288,40 @@ export function Queue({ tab, jobs, density, collapsed, parallel, tgParallel, onR
             <PauseIcon />
             Stop all
           </button>
-          <button
-            className="btn"
-            disabled={done === 0}
-            onClick={() => void window.dl.clearCompleted(tab)}
-            style={headerBtn}
-          >
-            <Trash />
-            Clear completed ({done})
-          </button>
+          <div ref={menuRef} style={{ position: 'relative' }}>
+            <button
+              className="btn icon-btn"
+              aria-label="More actions"
+              title="More actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((o) => !o)}
+              style={{ width: 32, height: 32 }}
+            >
+              <Dots />
+            </button>
+            {menuOpen && (
+              <div role="menu" className="menu" style={{ right: 0, top: 36, minWidth: 210 }}>
+                <button role="menuitem" className="menu-item" disabled={done === 0} title="Takes finished downloads off the list; the files stay" onClick={() => (closeMenu(), void window.dl.clearCompleted(tab))}>
+                  <span>Clear completed</span>
+                  <span className="muted">{done}</span>
+                </button>
+                <div className="menu-sep" />
+                {(
+                  [
+                    ['completed', 'Delete completed…', done],
+                    ['paused', 'Delete paused…', stopped],
+                    ['all', 'Delete all…', total]
+                  ] as const
+                ).map(([which, label, n]) => (
+                  <button key={which} role="menuitem" className="menu-item danger" disabled={n === 0} onClick={() => (closeMenu(), onBulkRemove(which))}>
+                    <span>{label}</span>
+                    <span className="muted">{n}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
       {toast && (

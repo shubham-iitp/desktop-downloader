@@ -27,16 +27,30 @@ export const isMovable = (j: Pick<Job, 'status'>): boolean =>
 export const isRanked = (s: JobStatus): boolean => s === 'queued' || s === 'active' || s === 'paused' || s === 'postprocessing' || s === 'error';
 
 /**
- * One tab's list as the queue draws it: Downloading now (by rank), Up next (queued and paused,
- * by rank), then failed and finished tiles in the order they were added.
+ * One tab's list as the queue draws it: Downloading now (by rank), Up next (queued tiles by rank,
+ * then paused ones by rank, so an old paused tile never sits above the queue), then failed and
+ * finished tiles in the order they were added.
  */
 export function tabSections(jobs: Job[], tab: Tab): { running: Job[]; upNext: Job[]; rest: Job[] } {
   const mine = jobs.filter((j) => tabOf(j.kind) === tab);
   return {
     running: mine.filter((j) => isRunning(j.status)).sort(byRank),
-    upNext: mine.filter((j) => j.status === 'queued' || j.status === 'paused').sort(byRank),
+    upNext: [...mine.filter((j) => j.status === 'queued').sort(byRank), ...mine.filter((j) => j.status === 'paused').sort(byRank)],
     rest: mine.filter((j) => !isRunning(j.status) && j.status !== 'queued' && j.status !== 'paused').sort((a, b) => a.createdAt - b.createdAt)
   };
+}
+
+/**
+ * Keeps a drop on the tile's own side of Up next: paused tiles stay below the queued ones. A queued
+ * (or running) tile dropped among the paused ones goes to the end of the queue; a paused tile
+ * dropped among the queued ones becomes the first paused one.
+ */
+export function clampTarget(upNext: Pick<Job, 'id' | 'status'>[], moved: Pick<Job, 'status'>, target: MoveTarget): MoveTarget {
+  if ('start' in target) return target;
+  const at = upNext.find((j) => j.id === target.before);
+  const firstPaused = { before: upNext.find((j) => j.status === 'paused')?.id ?? null };
+  if (moved.status === 'paused') return at?.status === 'queued' ? firstPaused : target;
+  return at?.status === 'queued' ? target : firstPaused;
 }
 
 export interface QItem {
@@ -62,7 +76,9 @@ export interface MovePlan {
  * - Starts now: the job goes first. With every slot busy, the last download of that tab's
  *   Downloading now (or of the slot group) stops and becomes #1, so it carries on next.
  * - Into Up next: the job goes before `before` (null = the end). A running job dragged there
- *   stops, and the first waiting job of its group takes its slot.
+ *   stops, and the first waiting job of its group takes its slot. A paused `before` (or null)
+ *   means after the tab's last queued job: ranks of paused jobs may be lower than the queue's,
+ *   and they keep them, so a resumed job gets its old place back.
  */
 export function planMove(items: QItem[], id: string, target: MoveTarget, freeSlot: boolean): MovePlan | null {
   const x = items.find((i) => i.id === id);
@@ -86,7 +102,12 @@ export function planMove(items: QItem[], id: string, target: MoveTarget, freeSlo
   }
 
   if (target.before === id) return null;
-  const at = target.before == null ? -1 : rest.findIndex((i) => i.id === target.before);
+  let at = target.before == null ? -1 : rest.findIndex((i) => i.id === target.before);
+  if (x.status !== 'paused' && (at < 0 || rest[at].status === 'paused')) {
+    const lastQueued = rest.findLastIndex((i) => i.tab === x.tab && i.status === 'queued');
+    if (lastQueued < 0 && x.status === 'queued') return null; // the only queued tile is already last
+    at = lastQueued < 0 ? -1 : lastQueued + 1;
+  }
   const order = [...rest];
   order.splice(at < 0 ? order.length : at, 0, x);
 
